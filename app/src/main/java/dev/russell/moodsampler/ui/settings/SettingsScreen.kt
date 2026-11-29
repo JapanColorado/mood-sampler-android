@@ -2,13 +2,12 @@ package dev.russell.moodsampler.ui.settings
 
 import android.app.AlarmManager
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,11 +32,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +48,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import dev.russell.moodsampler.data.claude.ClaudeModel
@@ -55,10 +61,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.russell.moodsampler.ui.capture.GroupHeader
 import dev.russell.moodsampler.ui.components.ActionChip
+import dev.russell.moodsampler.ui.components.ChipFlow
 import dev.russell.moodsampler.ui.components.Eyebrow
 import dev.russell.moodsampler.ui.components.JournalCard
 import dev.russell.moodsampler.ui.components.Rule
 import dev.russell.moodsampler.ui.components.ScreenTitle
+import dev.russell.moodsampler.ui.components.WarningCard
 import dev.russell.moodsampler.ui.rememberBluetoothPermission
 import dev.russell.moodsampler.ui.rememberLocationPermission
 import dev.russell.moodsampler.data.CategoryGroup
@@ -67,15 +75,14 @@ import dev.russell.moodsampler.data.db.CategoryEntity
 import dev.russell.moodsampler.data.db.activityGroup
 import dev.russell.moodsampler.data.db.byActivityGroup
 import dev.russell.moodsampler.data.db.CategoryType
-import dev.russell.moodsampler.data.settings.AppSettings
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)) {
-    val settings by viewModel.settings.collectAsState()
-    val categoryGroups by viewModel.categoryGroups.collectAsState()
+    val loadedSettings by viewModel.settings.collectAsState()
+    val loadedGroups by viewModel.categoryGroups.collectAsState()
     val usage by viewModel.usage.collectAsState()
     val pendingRestore by viewModel.pendingRestore.collectAsState()
     val pendingWipe by viewModel.pendingWipe.collectAsState()
@@ -102,6 +109,13 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel(factory = SettingsVi
     ) {
         ScreenTitle("Settings")
 
+        // Stored values only: the defaults would flash by, and the lists would pop in under them.
+        val settings = loadedSettings ?: return@Column
+        val categoryGroups = loadedGroups ?: return@Column
+
+        // First, not last: it changes how every prompt behaves.
+        ExactAlarmCard()
+
         GroupLabel("Sampling")
         JournalCard {
             SamplingControls(
@@ -110,17 +124,18 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel(factory = SettingsVi
                 onDayStart = viewModel::setDayStart,
                 onDayEnd = viewModel::setDayEnd,
             )
+            Text(
+                "Changing these redraws the upcoming random schedule.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Rule()
             Stepper(
                 label = "Prompt expires after (min)",
                 value = settings.expiryMinutes,
                 onChange = viewModel::setExpiryMinutes,
                 range = 5..120,
                 step = 5,
-            )
-            Text(
-                "Changing these regenerates the upcoming random schedule.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
@@ -138,11 +153,11 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel(factory = SettingsVi
         )
 
         GroupLabel("Your lists")
-        CategoryEditorCard("Activities", CategoryType.ACTIVITY, categoryGroups, usage, viewModel)
-        CategoryEditorCard("Places", CategoryType.LOCATION, categoryGroups, usage, viewModel)
-        CategoryEditorCard("Company", CategoryType.SOCIAL, categoryGroups, usage, viewModel)
-        CategoryEditorCard("Pain types", CategoryType.PAIN, categoryGroups, usage, viewModel)
-        CategoryEditorCard("Emotions", CategoryType.EMOTION, categoryGroups, usage, viewModel)
+        CategoryEditorCard("Activities", "activity", CategoryType.ACTIVITY, categoryGroups, usage, viewModel)
+        CategoryEditorCard("Places", "place", CategoryType.LOCATION, categoryGroups, usage, viewModel)
+        CategoryEditorCard("Company", "company option", CategoryType.SOCIAL, categoryGroups, usage, viewModel)
+        CategoryEditorCard("Pain types", "pain type", CategoryType.PAIN, categoryGroups, usage, viewModel)
+        CategoryEditorCard("Emotions", "emotion", CategoryType.EMOTION, categoryGroups, usage, viewModel)
 
         GroupLabel("Data")
         JournalCard {
@@ -191,8 +206,6 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel(factory = SettingsVi
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-
-        ExactAlarmCard()
     }
 
     pendingRestore?.let { pending ->
@@ -373,8 +386,8 @@ private fun ClaudeCard(
         Text("Fill in with Claude", style = MaterialTheme.typography.titleLarge)
         Text(
             "Describe the moment in your own words (type or dictate) and Claude fills in place, " +
-                "activities, company and pain types, plus a summary and tags, for you to check before " +
-                "saving. Your mood and pain ratings stay your own. Only when you tap \"Fill in with " +
+                "activities, company, pain types and emotions, plus a summary and tags, for you to check " +
+                "before saving. Your mood and pain ratings stay your own. Only when you tap \"Fill in with " +
                 "Claude\", your narration, photo, the local time and your option lists are sent to " +
                 "Anthropic with your API key; usage is billed to that key.",
             style = MaterialTheme.typography.bodySmall,
@@ -416,7 +429,7 @@ private fun ModelDropdown(current: ClaudeModel, onSelect: (ClaudeModel) -> Unit)
             label = { Text("Model") },
             supportingText = { Text(current.blurb) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(),
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             ClaudeModel.entries.forEach { m ->
@@ -444,32 +457,27 @@ private fun ExactAlarmCard() {
         onPauseOrDispose { }
     }
     if (!canExact) {
-        JournalCard(color = MaterialTheme.colorScheme.errorContainer, border = null, spacing = 8.dp) {
-            Text(
-                "Exact timing is off",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            Text(
-                "Prompts will still arrive, but with up to ±10 min of drift. " +
-                    "Allow exact alarms for precise random timing.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
-            TextButton(onClick = {
+        WarningCard(
+            title = "Exact timing is off",
+            body = "Prompts will still arrive, but with up to ±10 min of drift. " +
+                "Allow exact alarms for precise random timing.",
+            actionLabel = "Allow exact alarms",
+            onAction = {
                 context.startActivity(
-                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    // The package takes the user straight to this app's switch, not the list of apps.
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
-            }) { Text("Allow exact alarms") }
-        }
+            },
+        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryEditorCard(
     title: String,
+    /** One item of the list, for "New …" (deriving it from [title] gave "New activitie"). */
+    singular: String,
     type: CategoryType,
     groups: Map<CategoryType, CategoryGroup>,
     usage: Map<Long, Int>,
@@ -495,7 +503,7 @@ private fun CategoryEditorCard(
         }
         sections.forEach { (header, items) ->
             if (header != null) GroupHeader(header)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipFlow {
                 items.forEach { category ->
                     ActionChip(onClick = { editingId = category.id }, label = { Text(category.label) })
                 }
@@ -524,7 +532,7 @@ private fun CategoryEditorCard(
         }
         if (group.archived.isNotEmpty()) {
             if (showArchived) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipFlow {
                     group.archived.forEach { category ->
                         ActionChip(
                             onClick = { editingId = category.id },
@@ -539,7 +547,7 @@ private fun CategoryEditorCard(
 
     if (adding) {
         TextFieldDialog(
-            title = "New ${title.lowercase().dropLast(if (title.endsWith("s")) 1 else 0)}",
+            title = "New $singular",
             initial = "",
             confirmLabel = "Add",
             onConfirm = { viewModel.addCategory(type, it); adding = false },
@@ -649,7 +657,7 @@ private fun GroupDropdown(current: ActivityGroup, onSelect: (ActivityGroup) -> U
             singleLine = true,
             label = { Text("Group") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            modifier = Modifier.menuAnchor(),
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             ActivityGroup.entries.forEach { g ->
@@ -668,14 +676,29 @@ private fun TextFieldDialog(
     onDismiss: () -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    val submit = { if (text.isNotBlank()) onConfirm(text) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true)
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+            // The dialog exists to type one word: open with the keyboard up. Asked for from in
+            // here, beside the field, so the field is certain to exist by the time it runs.
+            LaunchedEffect(Unit) { focus.requestFocus() }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text) }, enabled = text.isNotBlank()) {
+            TextButton(onClick = submit, enabled = text.isNotBlank()) {
                 Text(confirmLabel)
             }
         },

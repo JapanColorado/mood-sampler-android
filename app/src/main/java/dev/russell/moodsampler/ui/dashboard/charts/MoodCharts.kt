@@ -46,6 +46,7 @@ import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
 import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.fill
 import com.patrykandpatrick.vico.core.cartesian.CartesianChart
+import com.patrykandpatrick.vico.core.cartesian.CartesianDrawingContext
 import com.patrykandpatrick.vico.core.cartesian.Zoom
 import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
@@ -172,15 +173,67 @@ private fun valueAxis() = VerticalAxis.rememberStart(
 
 /** Bottom axis, labeling every [spacing]th x so the labels never collide. */
 @Composable
-private fun labelAxis(formatter: CartesianValueFormatter, spacing: Int = 1) = HorizontalAxis.rememberBottom(
+private fun labelAxis(formatter: CartesianValueFormatter, spacing: Int = 1) =
+    labelAxis(formatter, remember(spacing) { HorizontalAxis.ItemPlacer.aligned(spacing = { spacing }) })
+
+@Composable
+private fun labelAxis(formatter: CartesianValueFormatter, itemPlacer: HorizontalAxis.ItemPlacer) = HorizontalAxis.rememberBottom(
     line = rememberAxisLineComponent(fill = fill(MaterialTheme.colorScheme.outline), thickness = 1.dp),
     label = axisLabel(),
     tick = null,
     tickLength = 0.dp,
     guideline = null,
     valueFormatter = formatter,
-    itemPlacer = remember(spacing) { HorizontalAxis.ItemPlacer.aligned(spacing = { spacing }) },
+    itemPlacer = itemPlacer,
 )
+
+/** Bottom axis of a time series; the labels follow the dates of the model being drawn (see [DatesKey]). */
+@Composable
+private fun dateAxis() = labelAxis(dateFormatter, remember { DateItemPlacer() })
+
+private fun ExtraStore.dateLabelPlan() = dateLabelPlan(getOrNull(DatesKey)?.size ?: 0)
+
+/**
+ * Vico's aligned placer, following [dateLabelPlan]. Vico labels every x that matches the
+ * spacing, so the plan's "start further in" has to be enforced here by dropping the labels
+ * before its offset.
+ */
+private class DateItemPlacer(
+    private val aligned: HorizontalAxis.ItemPlacer = HorizontalAxis.ItemPlacer.aligned(
+        spacing = { it.dateLabelPlan().spacing },
+        offset = { it.dateLabelPlan().offset },
+    ),
+) : HorizontalAxis.ItemPlacer by aligned {
+    override fun getLabelValues(
+        context: CartesianDrawingContext,
+        visibleXRange: ClosedFloatingPointRange<Double>,
+        fullXRange: ClosedFloatingPointRange<Double>,
+        maxLabelWidth: Float,
+    ): List<Double> {
+        val first = context.ranges.minX + context.model.extraStore.dateLabelPlan().offset * context.ranges.xStep
+        return aligned.getLabelValues(context, visibleXRange, fullXRange, maxLabelWidth).filter { it >= first }
+    }
+}
+
+/** Which points of a time series carry a date label: every [spacing]th, from index [offset]. */
+internal data class DateLabelPlan(val spacing: Int, val offset: Int)
+
+/**
+ * At most [MAX_DATE_LABELS] labels over [points] points, counted back from the newest so that
+ * one is always labeled. Vico lets a label be only twice as wide as its distance from the edge
+ * of the chart and cuts the rest ("Nov …"). A label exactly on the edge is fine, since the chart
+ * pads for it, so the newest date never loses its text; the oldest label is dropped when it would
+ * sit just inside the left edge.
+ */
+internal fun dateLabelPlan(points: Int): DateLabelPlan {
+    if (points <= 1) return DateLabelPlan(spacing = 1, offset = 0)
+    val spacing = (points + MAX_DATE_LABELS - 1) / MAX_DATE_LABELS
+    val first = (points - 1) % spacing
+    val crampedAtEdge = first != 0 && first * 3 < spacing * 2
+    return DateLabelPlan(spacing, if (crampedAtEdge) first + spacing else first)
+}
+
+internal const val MAX_DATE_LABELS = 5
 
 /** A 2dp smoothed line, over a faint wash of its own color when [wash] (one series only: washes muddy each other). */
 @Composable
@@ -216,11 +269,6 @@ private fun FittedChart(
     )
 }
 
-/** Roughly [LABELS_PER_AXIS] date labels across, whatever the range. */
-private fun dateLabelSpacing(points: Int) = (points / LABELS_PER_AXIS).coerceAtLeast(1)
-
-private const val LABELS_PER_AXIS = 4
-
 @Composable
 fun MoodTimeSeriesChart(days: List<DayMood>, modifier: Modifier = Modifier) {
     val modelProducer = remember { CartesianChartModelProducer() }
@@ -243,7 +291,7 @@ fun MoodTimeSeriesChart(days: List<DayMood>, modifier: Modifier = Modifier) {
                     rangeProvider = remember { CartesianLayerRangeProvider.fixed(minY = MOOD_MIN, maxY = MOOD_MAX) },
                 ),
                 startAxis = valueAxis(),
-                bottomAxis = labelAxis(dateFormatter, dateLabelSpacing(days.size)),
+                bottomAxis = dateAxis(),
             ),
             modelProducer = modelProducer,
             height = 220.dp,
@@ -273,7 +321,7 @@ fun PainTimeSeriesChart(days: List<DayPain>, modifier: Modifier = Modifier) {
                 rangeProvider = remember { CartesianLayerRangeProvider.fixed(minY = 0.0, maxY = 10.0) },
             ),
             startAxis = valueAxis(),
-            bottomAxis = labelAxis(dateFormatter, dateLabelSpacing(days.size)),
+            bottomAxis = dateAxis(),
         ),
         modelProducer = modelProducer,
         height = 200.dp,

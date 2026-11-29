@@ -54,7 +54,8 @@ class HistoryViewModel(
 
     val query = MutableStateFlow("")
 
-    val days: StateFlow<List<HistoryDay>> = combine(
+    /** Null until the first read: an empty list means there really is nothing to show. */
+    val days: StateFlow<List<HistoryDay>?> = combine(
         db.scheduledPromptDao().historyFlow(),
         db.categoryDao().allFlow(),
         query,
@@ -67,7 +68,7 @@ class HistoryViewModel(
             .groupBy { it.first }
             .map { (date, rows) -> HistoryDay(date, rows.map { it.second }) }
             .sortedByDescending { it.date }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private fun Pair<LocalDate, HistoryRow>.matches(needle: String): Boolean {
         val row = second

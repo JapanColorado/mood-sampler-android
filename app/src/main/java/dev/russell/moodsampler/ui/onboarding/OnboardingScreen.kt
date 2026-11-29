@@ -1,12 +1,10 @@
 package dev.russell.moodsampler.ui.onboarding
 
-import android.Manifest
 import android.app.AlarmManager
 import android.content.Intent
-import android.os.Build
+import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,13 +44,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.russell.moodsampler.ui.components.Aside
 import dev.russell.moodsampler.ui.components.JournalCard
 import dev.russell.moodsampler.ui.dashboard.charts.MoodChartColors
 import dev.russell.moodsampler.ui.rememberBluetoothPermission
 import dev.russell.moodsampler.ui.rememberLocationPermission
+import dev.russell.moodsampler.ui.rememberNotificationPermission
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.russell.moodsampler.ui.settings.SamplingControls
 import kotlinx.coroutines.launch
@@ -67,6 +65,11 @@ fun OnboardingScreen(
     val pager = rememberPagerState { PAGE_COUNT }
     val scope = rememberCoroutineScope()
     var finishing by remember { mutableStateOf(false) }
+
+    // Back turns a page back; only on the first page does it leave the app.
+    BackHandler(enabled = pager.currentPage > 0) {
+        scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         HorizontalPager(pager, Modifier.weight(1f)) { page ->
@@ -85,26 +88,28 @@ fun OnboardingScreen(
             }
         }
 
-        Row(
+        // The dots sit in the true center, whatever the widths of the buttons either side.
+        Box(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.Center,
         ) {
-            TextButton(
-                onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
-                enabled = pager.currentPage > 0,
-            ) { Text("Back") }
-            Spacer(Modifier.weight(1f))
             PageDots(pager.currentPage)
-            Spacer(Modifier.weight(1f))
-            if (pager.currentPage < PAGE_COUNT - 1) {
-                Button(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) {
-                    Text("Next")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+                    enabled = pager.currentPage > 0,
+                ) { Text("Back") }
+                Spacer(Modifier.weight(1f))
+                if (pager.currentPage < PAGE_COUNT - 1) {
+                    Button(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) {
+                        Text("Next")
+                    }
+                } else {
+                    Button(
+                        onClick = { finishing = true; viewModel.finish(onFinished) },
+                        enabled = !finishing,
+                    ) { Text("Start sampling") }
                 }
-            } else {
-                Button(
-                    onClick = { finishing = true; viewModel.finish(onFinished) },
-                    enabled = !finishing,
-                ) { Text("Start sampling") }
             }
         }
     }
@@ -178,18 +183,14 @@ private val SCATTER = listOf(
 @Composable
 private fun PermissionsPage() {
     val context = LocalContext.current
-    var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    val notifications = rememberNotificationPermission()
     val alarmManager = remember { context.getSystemService(AlarmManager::class.java) }
     var exactOn by remember { mutableStateOf(alarmManager.canScheduleExactAlarms()) }
     val location = rememberLocationPermission()
     val bluetooth = rememberBluetoothPermission()
     LifecycleResumeEffect(Unit) {
-        notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
         exactOn = alarmManager.canScheduleExactAlarms()
         onPauseOrDispose { }
-    }
-    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     Text("Let prompts reach you", style = MaterialTheme.typography.displaySmall)
@@ -199,20 +200,12 @@ private fun PermissionsPage() {
     )
     PermissionCard(
         title = "Notifications",
-        granted = notificationsOn,
+        granted = notifications.granted,
         grantedText = "On — prompts can reach you.",
         missingText = "Off — allow notifications to receive prompts.",
         actionLabel = "Allow notifications",
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            context.startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            )
-        }
-    }
+        onRequest = notifications.request,
+    )
     PermissionCard(
         title = "Exact timing",
         granted = exactOn,
@@ -220,7 +213,9 @@ private fun PermissionsPage() {
         missingText = "Off — prompts would drift by up to ±10 min. Still works, but exact is better.",
         actionLabel = "Allow exact alarms",
     ) {
-        context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+        context.startActivity(
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+        )
     }
     PermissionCard(
         title = "Location (optional)",

@@ -32,7 +32,7 @@ import dev.russell.moodsampler.ui.dashboard.charts.PainTimeSeriesChart
 
 @Composable
 fun DashboardScreen(viewModel: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory)) {
-    val data by viewModel.data.collectAsState()
+    val loadedData by viewModel.data.collectAsState()
     val range by viewModel.range.collectAsState()
     val measure by viewModel.measure.collectAsState()
 
@@ -53,6 +53,8 @@ fun DashboardScreen(viewModel: DashboardViewModel = viewModel(factory = Dashboar
             onSelect = { viewModel.range.value = it },
         )
 
+        // Still reading: say nothing yet rather than flash "No data in this range".
+        val data = loadedData ?: return@Column
         if (data.isEmpty) {
             Aside(
                 "No data in this range yet. Once prompts start landing, your mood " +

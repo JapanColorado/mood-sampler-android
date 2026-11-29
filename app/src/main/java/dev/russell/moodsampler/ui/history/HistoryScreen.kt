@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -62,10 +63,11 @@ fun HistoryScreen(
     onEdit: (promptId: Long) -> Unit,
     viewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
 ) {
-    val days by viewModel.days.collectAsState()
+    val loadedDays by viewModel.days.collectAsState()
     val query by viewModel.query.collectAsState()
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    // imePadding: with the search keyboard up, the list ends above it instead of underneath.
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Column(
             Modifier.padding(horizontal = 20.dp).padding(top = 24.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -95,6 +97,8 @@ fun HistoryScreen(
             )
         }
 
+        // Still reading: say nothing yet rather than flash "No concluded prompts".
+        val days = loadedDays ?: return@Column
         if (days.isEmpty()) {
             Aside(
                 if (query.isBlank()) "No concluded prompts yet. Answered and missed prompts will be listed here."

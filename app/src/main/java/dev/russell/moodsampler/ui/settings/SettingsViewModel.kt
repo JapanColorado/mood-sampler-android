@@ -52,11 +52,13 @@ class SettingsViewModel(
     /** Non-null while a "Clear unused" confirmation is showing. */
     val pendingClearUnused = MutableStateFlow<PendingClearUnused?>(null)
 
-    val settings: StateFlow<AppSettings> = settingsRepository.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
+    /** Null until read, so the screen never shows the defaults as if they were the user's choices. */
+    val settings: StateFlow<AppSettings?> = settingsRepository.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val categoryGroups: StateFlow<Map<CategoryType, CategoryGroup>> = categories.groups
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    /** Null until read. */
+    val categoryGroups: StateFlow<Map<CategoryType, CategoryGroup>?> = categories.groups
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Sample counts per category id, for "used in N samples" hints. */
     val usage: StateFlow<Map<Long, Int>> = categories.usage

@@ -1,7 +1,5 @@
 package dev.russell.moodsampler.ui.home
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,12 +57,13 @@ import dev.russell.moodsampler.scheduling.DeviceClock
 import dev.russell.moodsampler.ui.components.Aside
 import dev.russell.moodsampler.ui.components.BigStat
 import dev.russell.moodsampler.ui.components.Eyebrow
-import dev.russell.moodsampler.ui.components.JournalCard
 import dev.russell.moodsampler.ui.components.MoodDot
 import dev.russell.moodsampler.ui.components.Rule
 import dev.russell.moodsampler.ui.components.ScreenTitle
+import dev.russell.moodsampler.ui.components.WarningCard
 import dev.russell.moodsampler.ui.components.moodWash
 import dev.russell.moodsampler.ui.dashboard.charts.MoodChartColors
+import dev.russell.moodsampler.ui.openNotificationSettings
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -90,6 +88,8 @@ fun HomeScreen(
     LifecycleResumeEffect(Unit) {
         notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
         now = LocalDateTime.now(DeviceClock)
+        // The day may have rolled over while the app sat in the background.
+        viewModel.onResume()
         onPauseOrDispose { }
     }
 
@@ -109,48 +109,38 @@ fun HomeScreen(
         ScreenTitle(greeting(now.hour), eyebrow = now.format(dateFmt))
 
         if (!notificationsEnabled) {
-            JournalCard(
-                color = MaterialTheme.colorScheme.errorContainer,
-                border = null,
-                spacing = 6.dp,
-            ) {
-                Text(
-                    "Notifications are off",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-                Text(
-                    "Prompts can't reach you, so no data gets collected. " +
-                        "Enable notifications to start sampling.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-                TextButton(onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }) { Text("Open notification settings") }
-            }
+            WarningCard(
+                title = "Notifications are off",
+                body = "Prompts can't reach you, so no data gets collected. " +
+                    "Enable notifications to start sampling.",
+                actionLabel = "Open notification settings",
+                onAction = { openNotificationSettings(context) },
+            )
         }
+
+        // Nothing below is known until the database has answered; zeros would read as real counts.
+        if (!state.loaded) return@Column
 
         state.openPromptId?.let { promptId -> WaitingPrompt(onAnswer = { onAnswerPrompt(promptId) }) }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Eyebrow("Today")
             state.todayNote?.let { Aside(it) }
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    if (state.expectedToday == 0) "—" else "${state.answeredToday} of ${state.expectedToday}",
-                    style = MaterialTheme.typography.displayMedium,
-                )
-                Text(
-                    if (state.missedToday > 0) "answered · ${state.missedToday} missed" else "answered",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 10.dp),
-                )
+            if (state.expectedToday == 0) {
+                Aside("No prompts drawn for today yet.")
+            } else {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "${state.answeredToday} of ${state.expectedToday}",
+                        style = MaterialTheme.typography.displayMedium,
+                    )
+                    Text(
+                        if (state.missedToday > 0) "answered · ${state.missedToday} missed" else "answered",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
+                }
             }
             if (state.dots.isNotEmpty()) DayStrip(state.dots)
         }

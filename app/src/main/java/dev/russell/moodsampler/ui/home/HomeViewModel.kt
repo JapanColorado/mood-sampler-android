@@ -14,6 +14,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -52,6 +53,8 @@ internal fun dayMeans(answers: List<Pair<String, Int>>, lastDay: LocalDate, days
 }
 
 data class HomeUiState(
+    /** False until the first read of the database: the counts below are placeholders, not zeros. */
+    val loaded: Boolean = false,
     val answeredToday: Int = 0,
     val missedToday: Int = 0,
     val expectedToday: Int = 0,
@@ -108,10 +111,21 @@ class HomeViewModel(
 
     private val dao = db.scheduledPromptDao()
 
+    /**
+     * Bumped whenever the screen comes back to the foreground. "Today" and the seven-day window
+     * are worked out from the clock when the queries start, and the app can sit in memory past
+     * the end of a sampling day; without this Home would keep showing yesterday as today.
+     */
+    private val refresh = MutableStateFlow(0)
+
+    fun onResume() {
+        refresh.value++
+    }
+
     // NOTE: deliberately no "next prompt at HH:MM" anywhere on this screen.
     // Knowing when a prompt will arrive lets the user (consciously or not)
     // prepare for it, which biases what random sampling is supposed to measure.
-    val state: StateFlow<HomeUiState> = settingsRepository.settings
+    val state: StateFlow<HomeUiState> = combine(settingsRepository.settings, refresh) { settings, _ -> settings }
         .flatMapLatest { settings ->
             // "Today" is the sampling day, so an AM end time keeps late-night
             // prompts on the day whose morning started them.
@@ -129,6 +143,7 @@ class HomeViewModel(
                     clock.millis() - (it.notifiedAtEpochMs ?: it.scheduledAtEpochMs) < expiryMs
                 }
                 HomeUiState(
+                    loaded = true,
                     answeredToday = today.count { it.status == PromptStatus.ANSWERED },
                     missedToday = today.count { it.status == PromptStatus.MISSED },
                     expectedToday = today.count { it.status != PromptStatus.CANCELLED },

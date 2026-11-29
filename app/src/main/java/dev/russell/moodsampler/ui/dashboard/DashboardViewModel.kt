@@ -87,17 +87,23 @@ class DashboardViewModel(
     val range = MutableStateFlow(DashboardRange.TWO_WEEKS)
     val measure = MutableStateFlow(Measure.VALENCE)
 
-    val data: StateFlow<DashboardData> = combine(range, measure) { r, m -> r to m }
+    /** Null until the first read: an empty [DashboardData] means the range really has nothing in it. */
+    val data: StateFlow<DashboardData?> = combine(range, measure) { r, m -> r to m }
         .flatMapLatest { (r, m) ->
-            val sinceMs = r.days?.let { clock.millis() - it * 24 * 60 * 60 * 1000 } ?: 0L
+            // A range is whole sampling days ending today. Counting back in hours instead would
+            // cut its oldest day off at the current time of day, and that day's mean with it.
+            // So read one day further back than needed and drop what falls before the first day.
+            val firstDay = r.days?.let { LocalDate.now(clock).minusDays(it - 1) }
+            val sinceMs = r.days?.let { clock.millis() - (it + 1) * DAY_MS } ?: 0L
             combine(
                 db.scheduledPromptDao().concludedPromptsSinceFlow(sinceMs),
                 db.categoryDao().allFlow(),
             ) { prompts, categories ->
-                aggregate(prompts, categories.associate { it.id to it.label }, m)
+                val inRange = prompts.filter { firstDay == null || !samplingDate(it.prompt, clock.zone).isBefore(firstDay) }
+                aggregate(inRange, categories.associate { it.id to it.label }, m)
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardData())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private fun aggregate(
         prompts: List<PromptWithSample>,
@@ -189,6 +195,8 @@ class DashboardViewModel(
         }
 
     companion object {
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+
         val Factory = graphViewModelFactory { graph -> DashboardViewModel(graph.database) }
     }
 }
