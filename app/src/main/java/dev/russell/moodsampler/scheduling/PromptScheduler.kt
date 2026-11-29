@@ -98,22 +98,39 @@ class PromptScheduler(
      * prompt stays NOTIFIED and its expiry alarm is untouched — snoozing never
      * buys extra time, it only quiets the phone.
      */
-    fun onSnoozeRequested(promptId: Long) {
+    suspend fun onSnoozeRequested(promptId: Long) {
+        val prompt = dao.getById(promptId)?.takeIf { it.status == PromptStatus.NOTIFIED }
+        if (prompt == null) {
+            notifier.cancel(promptId)
+            return
+        }
+        val now = clock.instant()
+        val expiresAt = expiryOf(prompt)
+        if (!SnoozePolicy.canSnooze(now.toEpochMilli(), expiresAt.toEpochMilli())) {
+            // The action was offered while there was time, but tapped too late for a reminder to
+            // land before the expiry. Hiding the prompt now would lose it, so keep it up, quietly
+            // and without the action.
+            postNotification(promptId, now, expiresAt, quiet = true)
+            return
+        }
         notifier.cancel(promptId)
-        setExactOrWindow(clock.instant().plusMillis(SnoozePolicy.SNOOZE_MS), reshowPendingIntent(promptId))
+        setExactOrWindow(now.plusMillis(SnoozePolicy.SNOOZE_MS), reshowPendingIntent(promptId))
     }
 
     /** Snooze elapsed: re-post the notification if the prompt is still answerable. */
     suspend fun onSnoozeElapsed(promptId: Long) {
         val prompt = dao.getById(promptId) ?: return
         if (prompt.status != PromptStatus.NOTIFIED) return
-        val notifiedAt = prompt.notifiedAtEpochMs ?: prompt.scheduledAtEpochMs
-        val expiresAt = Instant.ofEpochMilli(notifiedAt).plusSeconds(settings.current().expiryMinutes * 60L)
+        val expiresAt = expiryOf(prompt)
         val now = clock.instant()
         if (now.isBefore(expiresAt)) postNotification(promptId, now, expiresAt)
     }
 
-    private fun postNotification(promptId: Long, now: Instant, expiresAt: Instant) {
+    private suspend fun expiryOf(prompt: ScheduledPromptEntity): Instant =
+        Instant.ofEpochMilli(prompt.notifiedAtEpochMs ?: prompt.scheduledAtEpochMs)
+            .plusSeconds(settings.current().expiryMinutes * 60L)
+
+    private fun postNotification(promptId: Long, now: Instant, expiresAt: Instant, quiet: Boolean = false) {
         val snooze = if (SnoozePolicy.canSnooze(now.toEpochMilli(), expiresAt.toEpochMilli())) {
             actionPendingIntent(promptId, AlarmReceiver.ACTION_SNOOZE, KIND_ACTION_SNOOZE)
         } else {
@@ -125,6 +142,7 @@ class PromptScheduler(
             expiresAtMs = expiresAt.toEpochMilli(),
             snoozeIntent = snooze,
             skipIntent = actionPendingIntent(promptId, AlarmReceiver.ACTION_SKIP, KIND_ACTION_SKIP),
+            quiet = quiet,
         )
     }
 

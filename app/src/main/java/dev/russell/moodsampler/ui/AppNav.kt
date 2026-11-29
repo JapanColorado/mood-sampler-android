@@ -23,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -69,7 +70,8 @@ private val fullScreenRoutes = setOf(Routes.ONBOARDING, Routes.CAPTURE, Routes.E
 @Composable
 fun AppNav(navController: NavHostController, startDestination: String = Routes.HOME) {
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
+    // Null for the first frame, before the NavHost has an entry: go by where it will start.
+    val currentRoute = backStackEntry?.destination?.route ?: startDestination
 
     Scaffold(
         // Bottom only: each screen pads for the status bar itself, so moods can wash under it.
@@ -116,12 +118,13 @@ fun AppNav(navController: NavHostController, startDestination: String = Routes.H
                     }
                 })
             }
+            // launchSingleTop: a double tap opens the screen once, not twice.
             composable(Routes.HOME) {
-                HomeScreen(onAnswerPrompt = { navController.navigate(Routes.capture(it)) })
+                HomeScreen(onAnswerPrompt = { navController.navigate(Routes.capture(it)) { launchSingleTop = true } })
             }
             composable(Routes.DASHBOARD) { DashboardScreen() }
             composable(Routes.HISTORY) {
-                HistoryScreen(onEdit = { navController.navigate(Routes.edit(it)) })
+                HistoryScreen(onEdit = { navController.navigate(Routes.edit(it)) { launchSingleTop = true } })
             }
             composable(Routes.SETTINGS) { SettingsScreen() }
             composable(
@@ -129,14 +132,22 @@ fun AppNav(navController: NavHostController, startDestination: String = Routes.H
                 arguments = listOf(navArgument("promptId") { type = NavType.LongType }),
             ) { entry ->
                 val promptId = entry.arguments?.getLong("promptId") ?: return@composable
-                CaptureScreen(promptId = promptId, onDone = { navController.popBackStack(Routes.HOME, false) })
+                // Keyed: a single-top navigation to another prompt reuses this entry, and that
+                // prompt must start from an empty form rather than inherit this one's input.
+                key(promptId) {
+                    CaptureScreen(promptId = promptId, onDone = { navController.popBackStack(Routes.HOME, false) })
+                }
             }
             composable(
                 Routes.EDIT,
                 arguments = listOf(navArgument("promptId") { type = NavType.LongType }),
             ) { entry ->
                 val promptId = entry.arguments?.getLong("promptId") ?: return@composable
-                EditSampleScreen(promptId = promptId, onDone = { navController.popBackStack() })
+                EditSampleScreen(
+                    promptId = promptId,
+                    // Only while this entry is still on top: a second call would pop History too.
+                    onDone = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
+                )
             }
         }
     }

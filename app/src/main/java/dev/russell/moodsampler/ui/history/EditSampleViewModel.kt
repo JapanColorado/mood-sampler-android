@@ -44,6 +44,10 @@ class EditSampleViewModel(
     private val _state = MutableStateFlow<EditUiState>(EditUiState.Loading)
     val state: StateFlow<EditUiState> = _state
 
+    /** True from the Update tap until it has landed, so a second tap can't run it twice. */
+    private val _saving = MutableStateFlow(false)
+    val saving: StateFlow<Boolean> = _saving
+
     private var loaded: SampleWithActivities? = null
 
     val activities = pickerOptions(CategoryType.ACTIVITY) { loaded?.activityIds.orEmpty() }
@@ -85,8 +89,11 @@ class EditSampleViewModel(
         val current = loaded ?: return
         val valence = values.valence ?: return
         val arousal = values.arousal ?: return
+        if (_saving.value) return
+        _saving.value = true
         viewModelScope.launch {
-            val photo = values.newPhotoUri?.let { photoStore.commit(Uri.parse(it)) } ?: values.photoPath
+            // A new photo that can't be stored leaves the entry with the one it had.
+            val photo = values.newPhotoUri?.let { photoStore.commitOrNull(Uri.parse(it)) } ?: values.photoPath
             repository.updateAnswer(
                 current.sample.copy(
                     valence = valence.coerceIn(MoodScale.MIN, MoodScale.MAX),
@@ -115,6 +122,8 @@ class EditSampleViewModel(
     suspend fun addOption(type: CategoryType, label: String): Long? = categoryRepository.findOrAdd(type, label)
 
     fun delete() {
+        if (_saving.value) return
+        _saving.value = true
         viewModelScope.launch {
             repository.deleteAnswer(promptId)
             _state.value = EditUiState.Done

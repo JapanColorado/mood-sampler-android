@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -42,6 +44,19 @@ class PhotoStore(private val context: Context) {
         bitmap.recycle()
         discardCapture(captureUri)
         name
+    }
+
+    /**
+     * [commit], or null when the capture can't be read or stored (the cache was cleared, the
+     * camera wrote nothing usable). Callers save the answer without its photo rather than fail.
+     */
+    suspend fun commitOrNull(captureUri: Uri): String? = try {
+        commit(captureUri)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not store the photo; saving without it", e)
+        null
     }
 
     /**
@@ -112,6 +127,7 @@ class PhotoStore(private val context: Context) {
     }
 
     private companion object {
+        const val TAG = "MoodSampler"
         const val CAPTURE_DIR = "photo_captures"
         const val PHOTO_DIR = "photos"
         const val MAX_EDGE_PX = 1600

@@ -19,6 +19,9 @@ class SampleRepository(private val db: AppDatabase, private val photos: PhotoSto
      * emotions and free-form tags, the hashed nearby devices and the prompt's ANSWERED status must land
      * together. Returns false if the prompt was no longer answerable (already MISSED/CANCELLED)
      * — nothing is saved.
+     *
+     * @param acceptExpired the form was opened before the prompt expired and is being saved
+     *   within the grace period, so a prompt that expired meanwhile still takes the answer.
      */
     suspend fun saveAnswer(
         sample: SampleEntity,
@@ -28,10 +31,13 @@ class SampleRepository(private val db: AppDatabase, private val photos: PhotoSto
         tags: List<String> = emptyList(),
         deviceHashes: Collection<String> = emptyList(),
         answeredAtMs: Long,
+        acceptExpired: Boolean = false,
     ): Boolean =
         db.withTransaction {
-            val updated = db.scheduledPromptDao().markAnswered(sample.promptId, answeredAtMs)
-            if (updated == 1) {
+            val prompts = db.scheduledPromptDao()
+            val updated = prompts.markAnswered(sample.promptId, answeredAtMs) == 1 ||
+                (acceptExpired && prompts.markAnsweredAfterExpiry(sample.promptId, answeredAtMs) == 1)
+            if (updated) {
                 val sampleId = db.sampleDao().insert(sample.copy(createdAtEpochMs = answeredAtMs))
                 insertRefs(sampleId, activityIds, painTypeIds, emotionIds, tags)
                 if (deviceHashes.isNotEmpty()) {

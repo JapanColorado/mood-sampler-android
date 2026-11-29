@@ -2,6 +2,7 @@ package dev.russell.moodsampler.ui.capture
 
 import android.net.Uri
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,8 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -103,6 +102,7 @@ import dev.russell.moodsampler.data.db.CategoryType
 import dev.russell.moodsampler.data.db.byActivityGroup
 import dev.russell.moodsampler.ui.components.ActionChip
 import dev.russell.moodsampler.ui.components.Aside
+import dev.russell.moodsampler.ui.components.ChipFlow
 import dev.russell.moodsampler.ui.components.JournalCard
 import dev.russell.moodsampler.ui.components.OptionChip
 import dev.russell.moodsampler.ui.components.Rule
@@ -111,6 +111,8 @@ import dev.russell.moodsampler.ui.dashboard.charts.MoodChartColors
 import dev.russell.moodsampler.ui.theme.AsideStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Everything the user enters on the capture form; also the seed for the edit screen. */
@@ -168,8 +170,6 @@ internal fun CaptureForm(
     companyStatus: CompanyStatus,
     /** Company matched from nearby devices; preselected until the user touches the company row. */
     suggestedSocialId: Long?,
-    /** Company shown as picked while nothing else has set it; null (History edits) means none. */
-    defaultSocialId: Long? = null,
     /** Null when no Claude API key is set: the form is filled by hand. */
     onAssist: AssistAction?,
     saveLabel: String,
@@ -177,7 +177,13 @@ internal fun CaptureForm(
     /** Adds (or matches) an option typed into an "Other…" chip; its id, or null if nothing was added. */
     onAddOption: suspend (CategoryType, String) -> Long?,
     onSkip: ((reason: String) -> Unit)?,
+    /** Leaves the form unsaved; called once the user has agreed to lose what they entered. */
+    onDiscard: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Company shown as picked while nothing else has set it; null (History edits) means none. */
+    defaultSocialId: Long? = null,
+    /** The answer is being stored: Save has been tapped and must not fire again. */
+    saving: Boolean = false,
     /** Tint the page with the picked valence; off for History edits, which sit under a top bar. */
     moodTint: Boolean = true,
     header: @Composable () -> Unit = { Text("Right now…", style = MaterialTheme.typography.displaySmall) },
@@ -205,13 +211,34 @@ internal fun CaptureForm(
     var emotionsTouched by rememberSaveable { mutableStateOf(false) }
     // Without Claude the chips are the only way in, so start open.
     var manualOpen by rememberSaveable { mutableStateOf(onAssist == null) }
-    var assisting by remember { mutableStateOf(false) }
+    // The request to Claude in flight, if any; cancelling it is how the user gets Save back.
+    var assistJob by remember { mutableStateOf<Job?>(null) }
+    val assisting = assistJob != null
     var assistError by rememberSaveable { mutableStateOf<String?>(null) }
     var addingType by rememberSaveable { mutableStateOf<CategoryType?>(null) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val ready = valence != UNPICKED && arousal != UNPICKED
+    val rated = valence != UNPICKED && arousal != UNPICKED
     // Kept out of socialId so the scan and Claude still replace it, and aren't told it as a guess.
     val pickedSocialId = socialId ?: defaultSocialId.takeIf { !companyTouched }
+    // What the user would lose by leaving. A place or company the phone pre-selected doesn't count.
+    val dirty = valence != (initial.valence ?: UNPICKED) ||
+        arousal != (initial.arousal ?: UNPICKED) ||
+        pain != initial.pain ||
+        note.trim() != initial.note.trim() ||
+        summary != initial.summary ||
+        tags.toList() != initial.tags ||
+        newPhotoUri != null ||
+        photoPath != initial.photoPath ||
+        (placeTouched && locationId != initial.locationId) ||
+        (companyTouched && pickedSocialId != initial.socialId) ||
+        activityIds.toSet() != initial.activityIds.toSet() ||
+        painTypeIds.toSet() != initial.painTypeIds.toSet() ||
+        emotionIds.toSet() != initial.emotionIds.toSet()
+
+    // Back (the gesture is easy to trigger by accident beside the scales) asks before dropping
+    // input, and waits out a save in flight: leaving then would cancel it halfway.
+    BackHandler(enabled = dirty || saving) { if (!saving) confirmDiscard = true }
 
     // The fix may land after the form is on screen; only fill an untouched, empty place.
     LaunchedEffect(suggestedLocationId) {
@@ -246,9 +273,10 @@ internal fun CaptureForm(
 
     val askClaude: (() -> Unit)? = onAssist?.let { assist ->
         {
-            assisting = true
             assistError = null
-            scope.launch {
+            // Lazy, so assistJob is set before the body (and its finally) can run.
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                val self = coroutineContext[Job]
                 try {
                     applyFill(
                         assist(note, photo, locationId.takeIf { !placeTouched }, socialId.takeIf { !companyTouched })
@@ -261,10 +289,18 @@ internal fun CaptureForm(
                     Log.w(TAG, "Capture assist failed", e)
                     assistError = "Something went wrong asking Claude (${e.javaClass.simpleName}). Fill it in by hand."
                 } finally {
-                    assisting = false
+                    // A cancelled request can outlive a newer one; only the current one clears the flag.
+                    if (assistJob === self) assistJob = null
                 }
             }
+            assistJob = job
+            job.start()
         }
+    }
+    // The network call can't be interrupted, but its reply is dropped and the form is usable at once.
+    val stopClaude = {
+        assistJob?.cancel()
+        assistJob = null
     }
 
     // Once rated, the valence colors the page. Never before: it mustn't lead the answer.
@@ -292,6 +328,7 @@ internal fun CaptureForm(
                     photoPath = null
                 },
                 askClaude = askClaude?.takeIf { note.isNotBlank() || photo != null },
+                stopClaude = stopClaude,
                 claudeAvailable = onAssist != null,
                 assisting = assisting,
                 assistError = assistError,
@@ -380,9 +417,14 @@ internal fun CaptureForm(
         }
 
         BottomBar(
-            saveLabel = saveLabel,
-            ready = ready && !assisting,
-            onSkip = onSkip?.let { { showSkip = true } },
+            label = when {
+                !rated -> "Pick valence & energy"
+                saving -> "Saving…"
+                assisting -> "Waiting for Claude…"
+                else -> saveLabel
+            },
+            enabled = rated && !assisting && !saving,
+            onSkip = onSkip?.takeIf { !saving }?.let { { showSkip = true } },
             onSave = {
                 onSave(
                     CaptureFormValues(
@@ -423,6 +465,32 @@ internal fun CaptureForm(
 
     if (showSkip && onSkip != null) {
         SkipDialog(onDismiss = { showSkip = false }, onConfirm = { showSkip = false; onSkip(it) })
+    }
+
+    if (confirmDiscard) {
+        // A live prompt can be reopened from Home until it expires; an edit just keeps the old answer.
+        val livePrompt = onSkip != null
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(if (livePrompt) "Leave without saving?" else "Discard your changes?") },
+            text = {
+                Text(
+                    if (livePrompt) {
+                        "What you've entered so far will be lost. You can come back to this prompt until it expires."
+                    } else {
+                        "Your edits to this entry won't be saved."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    newPhotoUri?.let { photoStore.discardCapture(Uri.parse(it)) }
+                    onDiscard()
+                }) { Text(if (livePrompt) "Leave" else "Discard") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+        )
     }
 }
 
@@ -694,6 +762,7 @@ private fun NarrationCard(
     onRemovePhoto: () -> Unit,
     /** Null while there's nothing to send yet or Claude isn't set up. */
     askClaude: (() -> Unit)?,
+    stopClaude: () -> Unit,
     claudeAvailable: Boolean,
     assisting: Boolean,
     assistError: String?,
@@ -759,9 +828,11 @@ private fun NarrationCard(
                 }
                 Spacer(Modifier.weight(1f))
                 if (claudeAvailable) {
+                    // While a request is out, the same button cancels it: Save waits on Claude, and
+                    // a slow connection shouldn't be able to hold the answer hostage.
                     FilledTonalButton(
-                        onClick = { askClaude?.invoke() },
-                        enabled = askClaude != null && !assisting,
+                        onClick = { if (assisting) stopClaude() else askClaude?.invoke() },
+                        enabled = assisting || askClaude != null,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -773,7 +844,13 @@ private fun NarrationCard(
                             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(if (summary == null) "Fill in with Claude" else "Fill in again")
+                        Text(
+                            when {
+                                assisting -> "Cancel"
+                                summary == null -> "Fill in with Claude"
+                                else -> "Fill in again"
+                            }
+                        )
                     }
                 }
             }
@@ -923,7 +1000,7 @@ private fun ManualSection(open: Boolean, onToggle: () -> Unit, picked: String, c
 
 /** Save pinned under the scrolling content, with the skip path beside it on live prompts. */
 @Composable
-private fun BottomBar(saveLabel: String, ready: Boolean, onSkip: (() -> Unit)?, onSave: () -> Unit) {
+private fun BottomBar(label: String, enabled: Boolean, onSkip: (() -> Unit)?, onSave: () -> Unit) {
     Column {
         Rule()
         Row(
@@ -932,11 +1009,8 @@ private fun BottomBar(saveLabel: String, ready: Boolean, onSkip: (() -> Unit)?, 
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (onSkip != null) TextButton(onClick = onSkip) { Text("Can't now") }
-            Button(onClick = onSave, enabled = ready, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text(
-                    if (ready) saveLabel else "Pick valence & energy",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            Button(onClick = onSave, enabled = enabled, modifier = Modifier.weight(1f).height(52.dp)) {
+                Text(label, style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -1017,17 +1091,12 @@ private fun AddOptionDialog(type: CategoryType, onDismiss: () -> Unit, onConfirm
                 ),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
             )
+            // Asked for from in here, beside the field, so the field is certain to exist by then.
+            LaunchedEffect(Unit) { focus.requestFocus() }
         },
         confirmButton = { TextButton(onClick = submit, enabled = text.isNotBlank()) { Text("Add") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-    LaunchedEffect(Unit) { focus.requestFocus() }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChipFlow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 }
 
 /** The [size] most-used options plus any [pinned] ids, kept in the options' own order. */

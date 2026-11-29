@@ -28,7 +28,9 @@ mood and time use — unlike diaries, which oversample memorable moments.
   (09:00–01:00 is a 16-hour day), and those small-hours prompts stay grouped with
   the day that started them everywhere — stats, charts, and export
 - Prompts expire (default 20 min) and are recorded as **missed** so response
-  rates stay honest; expired prompts can't be answered late
+  rates stay honest; expired prompts can't be answered late. The one exception:
+  an answer already open on the capture screen when its prompt expires can still
+  be saved for five more minutes, so a timer never throws away what you typed
 - Notification actions: **Remind me in 5 min** (only while enough time is left;
   never extends the window) and **Skip**. The capture screen's "Can't answer
   now" records a skip *reason* (busy, driving, sleeping, not safe, other) —
@@ -206,6 +208,14 @@ collides with a release install.
     mode → **Fill in with Claude** → "Couldn't reach Claude…"; the form still
     saves. Settings → Remove the key → next prompt is back to manual.
 
+22. Fire a test prompt, open it, tap a valence and swipe back → "Leave without
+    saving?"; **Keep editing** stays, **Leave** returns to Home with the prompt
+    still waiting. With nothing entered, back leaves at once. Set expiry to
+    5 min, fire a prompt, open it just before it expires, and Save a minute
+    after → the answer is kept (History shows it answered, not missed). Tap
+    **Skip** on the notification while the form is open instead → Save shows
+    the "expired" screen.
+
 ## Data
 
 Room DB `moodsampler.db`, schema v10 (`app/schemas/` holds the exported JSON
@@ -214,6 +224,8 @@ for every version; migrations are explicit — there is no destructive fallback)
 - `scheduled_prompt` — one row per scheduled prompt, status PENDING → NOTIFIED →
   ANSWERED/MISSED, or CANCELLED (settings change, or the user deleted the
   answer). `skipReason` is set when a MISSED prompt was declined on purpose.
+  A prompt that expired while its answer was being written turns ANSWERED when
+  that answer is saved within the five-minute grace; a skipped one never does.
 - `sample` — the answers: `valence` and `arousal` (energy) as integers 0–10
   (v6; v5 used 1–10 and v4 and earlier −1..1 slider values, both converted on migration), `pain` 0–10
   (null for samples recorded before v2), place and company ids, note (the

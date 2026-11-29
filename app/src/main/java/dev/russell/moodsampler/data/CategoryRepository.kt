@@ -34,11 +34,9 @@ class CategoryRepository(private val db: AppDatabase) {
         rows.groupBy { it.categoryId }.mapValues { (_, r) -> r.sumOf { it.n } }
     }
 
+    /** Add an option from Settings. A label that already exists isn't duplicated; an archived one comes back. */
     suspend fun add(type: CategoryType, label: String) {
-        val trimmed = label.trim()
-        if (trimmed.isEmpty()) return
-        val group = if (type == CategoryType.ACTIVITY) ActivityGroup.OTHER.name else null
-        dao.insert(CategoryEntity(type = type, label = trimmed, sortOrder = dao.maxSortOrder(type) + 1, group = group))
+        findOrAdd(type, label)
     }
 
     /**

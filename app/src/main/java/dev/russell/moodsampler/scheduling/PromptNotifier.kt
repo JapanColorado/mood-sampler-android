@@ -29,6 +29,7 @@ class PromptNotifier(private val context: Context) {
      * @param expiresAtMs when the prompt turns MISSED; drives the "expires in" text and the UI timeout.
      * @param snoozeIntent action shown only when there is enough time left to snooze (caller decides).
      * @param skipIntent records the prompt as skipped without opening the app.
+     * @param quiet update a notification that is already showing, without sounding again.
      */
     fun showPrompt(
         promptId: Long,
@@ -36,6 +37,7 @@ class PromptNotifier(private val context: Context) {
         expiresAtMs: Long,
         snoozeIntent: PendingIntent?,
         skipIntent: PendingIntent,
+        quiet: Boolean = false,
     ) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
 
@@ -60,6 +62,7 @@ class PromptNotifier(private val context: Context) {
             // UI auto-dismiss only; the expiry ALARM is what records the miss.
             .setTimeoutAfter((expiresAtMs - nowMs).coerceAtLeast(1_000L))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(quiet)
             .addAction(R.drawable.ic_notification, "Skip", skipIntent)
         if (snoozeIntent != null) {
             builder.addAction(R.drawable.ic_notification, "Remind me in 5 min", snoozeIntent)

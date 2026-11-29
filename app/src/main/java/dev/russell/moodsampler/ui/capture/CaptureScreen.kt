@@ -54,6 +54,7 @@ fun CaptureScreen(promptId: Long, onDone: () -> Unit) {
             val suggested by viewModel.suggestedLocationId.collectAsState()
             val companyStatus by viewModel.companyStatus.collectAsState()
             val suggestedSocial by viewModel.suggestedSocialId.collectAsState()
+            val saving by viewModel.saving.collectAsState()
             CaptureForm(
                 initial = CaptureFormValues(),
                 activities = activities,
@@ -72,6 +73,8 @@ fun CaptureScreen(promptId: Long, onDone: () -> Unit) {
                 onSave = viewModel::save,
                 onAddOption = viewModel::addOption,
                 onSkip = viewModel::skip,
+                onDiscard = onDone,
+                saving = saving,
             )
         }
     }

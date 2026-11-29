@@ -49,7 +49,9 @@ class MainActivity : ComponentActivity() {
                     val promptId = pendingPromptId.value
                     LaunchedEffect(promptId) {
                         if (promptId != null) {
-                            navController.navigate(Routes.capture(promptId))
+                            // Single top: a re-shown notification for the prompt already open
+                            // must not stack a second, empty form over the one being filled in.
+                            navController.navigate(Routes.capture(promptId)) { launchSingleTop = true }
                             pendingPromptId.value = null
                         }
                     }

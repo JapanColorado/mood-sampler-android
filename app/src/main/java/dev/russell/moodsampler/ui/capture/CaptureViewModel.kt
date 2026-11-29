@@ -85,6 +85,10 @@ class CaptureViewModel(
     private val _state = MutableStateFlow<CaptureUiState>(CaptureUiState.Loading)
     val state: StateFlow<CaptureUiState> = _state
 
+    /** True from the Save tap until the answer has landed, so a second tap can't save twice. */
+    private val _saving = MutableStateFlow(false)
+    val saving: StateFlow<Boolean> = _saving
+
     val activities = categories(CategoryType.ACTIVITY)
     val locations = categories(CategoryType.LOCATION)
     val socials = categories(CategoryType.SOCIAL)
@@ -117,19 +121,22 @@ class CaptureViewModel(
     private val _suggestedSocialId = MutableStateFlow<Long?>(null)
     val suggestedSocialId: StateFlow<Long?> = _suggestedSocialId
 
-    private var expiryMinutes = 20
+    /** When the prompt turns MISSED; known once the prompt has loaded. */
+    private var expiresAtMs = Long.MAX_VALUE
 
     init {
         viewModelScope.launch {
             val current = settings.current()
-            expiryMinutes = current.expiryMinutes
             val prompt = db.scheduledPromptDao().getById(promptId)
+            if (prompt != null) {
+                expiresAtMs = (prompt.notifiedAtEpochMs ?: prompt.scheduledAtEpochMs) + current.expiryMinutes * 60_000L
+            }
             _state.value = when {
                 prompt == null -> CaptureUiState.Expired
                 prompt.status == PromptStatus.ANSWERED -> CaptureUiState.AlreadyAnswered
                 prompt.status == PromptStatus.MISSED ||
                     prompt.status == PromptStatus.CANCELLED -> CaptureUiState.Expired
-                pastExpiry(prompt.notifiedAtEpochMs ?: prompt.scheduledAtEpochMs) -> {
+                clock.millis() > expiresAtMs -> {
                     // Belt-and-braces: the expiry alarm may not have run yet.
                     db.scheduledPromptDao().markMissedIfNotified(promptId)
                     CaptureUiState.Expired
@@ -173,15 +180,14 @@ class CaptureViewModel(
         }
     }
 
-    private fun pastExpiry(sinceMs: Long): Boolean =
-        clock.millis() - sinceMs > expiryMinutes * 60_000L
-
     fun save(values: CaptureFormValues) {
-        if (_state.value != CaptureUiState.Answerable) return
+        if (_state.value != CaptureUiState.Answerable || _saving.value) return
         val valence = values.valence ?: return
         val arousal = values.arousal ?: return
+        _saving.value = true
         viewModelScope.launch {
-            val photo = values.newPhotoUri?.let { photoStore.commit(Uri.parse(it)) }
+            val photo = values.newPhotoUri?.let { photoStore.commitOrNull(Uri.parse(it)) }
+            val now = clock.millis()
             val ok = sampleRepository.saveAnswer(
                 SampleEntity(
                     promptId = promptId,
@@ -204,7 +210,10 @@ class CaptureViewModel(
                 emotionIds = values.emotionIds,
                 tags = values.tags,
                 deviceHashes = deviceHashes,
-                answeredAtMs = clock.millis(),
+                answeredAtMs = now,
+                // The form only opens on a live prompt, so an answer that runs a little past
+                // the expiry was still begun in time; don't throw away what was entered.
+                acceptExpired = now <= expiresAtMs + LATE_SAVE_GRACE_MS,
             )
             if (ok) {
                 scheduler.onPromptAnswered(promptId)
@@ -213,6 +222,7 @@ class CaptureViewModel(
                 photoStore.delete(photo)
                 _state.value = CaptureUiState.Expired
             }
+            _saving.value = false
         }
     }
 
@@ -236,6 +246,9 @@ class CaptureViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     companion object {
+        /** How long after the expiry an answer that was already open may still be saved. */
+        const val LATE_SAVE_GRACE_MS = 5 * 60_000L
+
         fun factory(promptId: Long) = graphViewModelFactory { graph: AppGraph ->
             CaptureViewModel(
                 promptId = promptId,

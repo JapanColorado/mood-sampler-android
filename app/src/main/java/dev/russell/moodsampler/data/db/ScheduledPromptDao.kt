@@ -42,6 +42,16 @@ interface ScheduledPromptDao {
     @Query("UPDATE scheduled_prompt SET status = 'ANSWERED', answeredAtEpochMs = :atMs WHERE id = :id AND status IN ('PENDING', 'NOTIFIED')")
     suspend fun markAnswered(id: Long, atMs: Long): Int
 
+    /**
+     * An answer that was begun in time but saved just after the prompt expired: undo the expiry.
+     * Never a deliberate skip (those carry a [ScheduledPromptEntity.skipReason]).
+     */
+    @Query(
+        """UPDATE scheduled_prompt SET status = 'ANSWERED', answeredAtEpochMs = :atMs
+           WHERE id = :id AND status = 'MISSED' AND skipReason IS NULL"""
+    )
+    suspend fun markAnsweredAfterExpiry(id: Long, atMs: Long): Int
+
     @Query("UPDATE scheduled_prompt SET status = 'MISSED' WHERE id = :id AND status = 'NOTIFIED'")
     suspend fun markMissedIfNotified(id: Long): Int
 

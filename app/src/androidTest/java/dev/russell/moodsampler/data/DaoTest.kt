@@ -106,6 +106,36 @@ class DaoTest {
     }
 
     @Test
+    fun saveAnswer_acceptExpired_takesAnExpiredPromptButNeverASkippedOne() = runTest {
+        val dao = db.scheduledPromptDao()
+        val repo = SampleRepository(db, PhotoStore(ApplicationProvider.getApplicationContext()))
+        // Expired while the form was open: a plain MISSED row.
+        val expiredId = dao.insert(prompt(1_000, PromptStatus.NOTIFIED))
+        dao.markMissedIfNotified(expiredId)
+        // Declined on purpose from the notification while the form was open.
+        val skippedId = dao.insert(prompt(2_000, PromptStatus.NOTIFIED))
+        dao.markSkipped(skippedId, SkipReason.NOTIFICATION)
+        // Invalidated by a settings change.
+        val cancelledId = dao.insert(prompt(3_000, PromptStatus.CANCELLED))
+
+        fun sample(promptId: Long) = SampleEntity(
+            promptId = promptId, valence = 7, arousal = 4,
+            locationId = null, socialId = null, note = null, createdAtEpochMs = 0,
+        )
+
+        assertThat(repo.saveAnswer(sample(expiredId), answeredAtMs = 1_500, acceptExpired = true)).isTrue()
+        assertThat(repo.saveAnswer(sample(skippedId), answeredAtMs = 2_500, acceptExpired = true)).isFalse()
+        assertThat(repo.saveAnswer(sample(cancelledId), answeredAtMs = 3_500, acceptExpired = true)).isFalse()
+
+        assertThat(db.sampleDao().count()).isEqualTo(1)
+        val answered = dao.getById(expiredId)
+        assertThat(answered?.status).isEqualTo(PromptStatus.ANSWERED)
+        assertThat(answered?.answeredAtEpochMs).isEqualTo(1_500)
+        assertThat(dao.getById(skippedId)?.status).isEqualTo(PromptStatus.MISSED)
+        assertThat(dao.getById(cancelledId)?.status).isEqualTo(PromptStatus.CANCELLED)
+    }
+
+    @Test
     fun updateAnswer_replacesActivityTags() = runTest {
         val dao = db.scheduledPromptDao()
         val repo = SampleRepository(db, PhotoStore(ApplicationProvider.getApplicationContext()))

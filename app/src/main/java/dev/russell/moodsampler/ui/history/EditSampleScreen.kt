@@ -1,5 +1,6 @@
 package dev.russell.moodsampler.ui.history
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -40,7 +41,11 @@ fun EditSampleScreen(promptId: Long, onDone: () -> Unit) {
     val viewModel: EditSampleViewModel =
         viewModel(key = "edit-$promptId", factory = EditSampleViewModel.factory(promptId))
     val state by viewModel.state.collectAsState()
+    val saving by viewModel.saving.collectAsState()
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    // The arrow goes the same way as system back, so the form can ask before dropping edits.
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val goBack: () -> Unit = { backDispatcher?.onBackPressed() ?: onDone() }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -49,13 +54,13 @@ fun EditSampleScreen(promptId: Long, onDone: () -> Unit) {
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = { Text("Edit entry") },
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    IconButton(onClick = goBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
                     if (state is EditUiState.Editing) {
-                        IconButton(onClick = { confirmDelete = true }) {
+                        IconButton(onClick = { confirmDelete = true }, enabled = !saving) {
                             Icon(Icons.Filled.Delete, contentDescription = "Delete entry")
                         }
                     }
@@ -97,7 +102,9 @@ fun EditSampleScreen(promptId: Long, onDone: () -> Unit) {
                     onSave = viewModel::save,
                     onAddOption = viewModel::addOption,
                     onSkip = null,
+                    onDiscard = onDone,
                     modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+                    saving = saving,
                     moodTint = false,
                     header = {
                         Aside("Editing a past answer — try to recall the moment itself rather than how you feel now.")
