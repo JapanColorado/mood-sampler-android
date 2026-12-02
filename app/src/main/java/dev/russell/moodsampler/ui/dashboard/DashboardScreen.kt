@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.russell.moodsampler.ui.components.Aside
 import dev.russell.moodsampler.ui.components.BigStat
@@ -32,7 +33,7 @@ import dev.russell.moodsampler.ui.dashboard.charts.PainTimeSeriesChart
 
 @Composable
 fun DashboardScreen(viewModel: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory)) {
-    val data by viewModel.data.collectAsState()
+    val data by viewModel.data.collectAsStateWithLifecycle()
     val range by viewModel.range.collectAsState()
     val measure by viewModel.measure.collectAsState()
 

@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.russell.moodsampler.appGraph
 import dev.russell.moodsampler.ui.capture.PhotoThumbnail
@@ -62,7 +63,7 @@ fun HistoryScreen(
     onEdit: (promptId: Long) -> Unit,
     viewModel: HistoryViewModel = viewModel(factory = HistoryViewModel.Factory),
 ) {
-    val days by viewModel.days.collectAsState()
+    val days by viewModel.days.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsState()
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {

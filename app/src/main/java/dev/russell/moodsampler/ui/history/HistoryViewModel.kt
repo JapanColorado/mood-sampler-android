@@ -12,10 +12,12 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 
 data class HistoryRow(
@@ -67,7 +69,10 @@ class HistoryViewModel(
             .groupBy { it.first }
             .map { (date, rows) -> HistoryDay(date, rows.map { it.second }) }
             .sortedByDescending { it.date }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+        // Rebuilds every row of the whole history on each keystroke in the search box: keep it off the main thread.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private fun Pair<LocalDate, HistoryRow>.matches(needle: String): Boolean {
         val row = second
