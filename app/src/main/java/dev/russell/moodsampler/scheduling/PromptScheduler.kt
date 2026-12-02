@@ -249,7 +249,11 @@ class PromptScheduler(
     }
 
     private suspend fun armNextLocked(now: Instant) {
-        val next = dao.nextPending(now.toEpochMilli()) ?: run {
+        // From the sweep's cutoff, not from now: a prompt that came due a moment ago
+        // and whose alarm hasn't been delivered yet must keep its alarm (re-armed in
+        // the past it fires at once). Arming the following prompt instead would
+        // replace the single alarm slot and silently turn this one into a miss.
+        val next = dao.nextPending(now.toEpochMilli() - FIRE_GRACE_MS) ?: run {
             alarmManager.cancel(promptPendingIntent(0))
             return
         }
