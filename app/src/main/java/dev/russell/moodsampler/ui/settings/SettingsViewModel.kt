@@ -148,7 +148,15 @@ class SettingsViewModel(
     }
 
     fun exportCsv(onReady: (Uri) -> Unit) {
-        viewModelScope.launch { onReady(csvExporter.export()) }
+        viewModelScope.launch {
+            val uri = try {
+                csvExporter.export()
+            } catch (e: Exception) {
+                dataMessage.value = "Export failed: ${e.message ?: e.javaClass.simpleName}"
+                return@launch
+            }
+            onReady(uri)
+        }
     }
 
     fun backupTo(uri: Uri) {
