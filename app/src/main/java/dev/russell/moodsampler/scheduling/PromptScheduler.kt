@@ -243,16 +243,8 @@ class PromptScheduler(
     }
 
     private suspend fun generateInto(date: LocalDate, config: SamplingConfig, onlyAfter: Instant?) {
-        val prompts = generator.generateDay(date, clock.zone, config)
-            .filter { onlyAfter == null || it.fireAt.isAfter(onlyAfter) }
-            .map {
-                ScheduledPromptEntity(
-                    scheduledAtEpochMs = it.fireAt.toEpochMilli(),
-                    localDate = it.localDate.toString(),
-                    windowIndex = it.windowIndex,
-                    status = PromptStatus.PENDING,
-                )
-            }
+        val generated = generator.generateDay(date, clock.zone, config)
+        val prompts = rowsForDay(generated, onlyAfter, dayHasRows = { dao.hasDate(date.toString()) })
         if (prompts.isNotEmpty()) dao.insertAll(prompts)
     }
 
@@ -341,4 +333,31 @@ class PromptScheduler(
         private const val INEXACT_WINDOW_MS = 10 * 60_000L
         const val DEBUG_WINDOW_INDEX = 99
     }
+}
+
+/**
+ * The rows to insert for one freshly drawn sampling day. With [onlyAfter], only the
+ * prompts still ahead become PENDING.
+ *
+ * If none are ahead and the day has no rows yet (onboarding finished, or the phone
+ * came back, after the day's last window), the drawn prompts are stored as CANCELLED
+ * so the day counts as generated. Otherwise every later [PromptScheduler.ensureScheduled]
+ * would see the day as missing and redraw it, and redrawing until a draw happens to
+ * land in the future biases prompts toward the end of the day.
+ */
+internal suspend fun rowsForDay(
+    generated: List<GeneratedPrompt>,
+    onlyAfter: Instant?,
+    dayHasRows: suspend () -> Boolean,
+): List<ScheduledPromptEntity> {
+    fun row(p: GeneratedPrompt, status: PromptStatus) = ScheduledPromptEntity(
+        scheduledAtEpochMs = p.fireAt.toEpochMilli(),
+        localDate = p.localDate.toString(),
+        windowIndex = p.windowIndex,
+        status = status,
+    )
+    val ahead = generated.filter { onlyAfter == null || it.fireAt.isAfter(onlyAfter) }
+    if (ahead.isNotEmpty()) return ahead.map { row(it, PromptStatus.PENDING) }
+    if (generated.isEmpty() || dayHasRows()) return emptyList()
+    return generated.map { row(it, PromptStatus.CANCELLED) }
 }

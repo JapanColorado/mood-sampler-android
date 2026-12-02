@@ -212,8 +212,9 @@ Room DB `moodsampler.db`, schema v10 (`app/schemas/` holds the exported JSON
 for every version; migrations are explicit — there is no destructive fallback):
 
 - `scheduled_prompt` — one row per scheduled prompt, status PENDING → NOTIFIED →
-  ANSWERED/MISSED, or CANCELLED (settings change, or the user deleted the
-  answer). `skipReason` is set when a MISSED prompt was declined on purpose.
+  ANSWERED/MISSED, or CANCELLED (settings change, the user deleted the
+  answer, or drawn for a day whose windows had all passed when it was first
+  scheduled). `skipReason` is set when a MISSED prompt was declined on purpose.
 - `sample` — the answers: `valence` and `arousal` (energy) as integers 0–10
   (v6; v5 used 1–10 and v4 and earlier −1..1 slider values, both converted on migration), `pain` 0–10
   (null for samples recorded before v2), place and company ids, note (the

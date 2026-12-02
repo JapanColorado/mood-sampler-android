@@ -21,7 +21,11 @@ enum class PromptStatus {
     /** Expired unanswered (or skipped on purpose). Counts against response rate — kept for honest stats. */
     MISSED,
 
-    /** Invalidated by a settings change, or its answer was deleted by the user. Excluded from response-rate stats. */
+    /**
+     * Invalidated by a settings change, its answer was deleted by the user, or it was drawn
+     * for a day whose windows had all passed when it was first scheduled. Excluded from
+     * response-rate stats.
+     */
     CANCELLED,
 }
 
