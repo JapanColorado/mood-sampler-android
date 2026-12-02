@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -38,6 +39,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.russell.moodsampler.appGraph
+import dev.russell.moodsampler.data.PhotoStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -138,3 +141,18 @@ private fun decodeForDisplay(context: Context, uri: Uri, targetPx: Int): ImageBi
         BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
     }?.asImageBitmap()
 }.getOrNull()
+
+/**
+ * Store the photo taken on the form, or null if it can't be read (the camera app left
+ * an empty or corrupt file). The answer is still saved, just without the photo, rather
+ * than the save crashing and losing the whole answer.
+ */
+internal suspend fun commitPhotoOrNull(photoStore: PhotoStore, captureUri: String): String? =
+    try {
+        photoStore.commit(Uri.parse(captureUri))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("MoodSampler", "Could not store the answer's photo", e)
+        null
+    }

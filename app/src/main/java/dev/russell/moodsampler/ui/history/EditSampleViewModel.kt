@@ -15,6 +15,7 @@ import dev.russell.moodsampler.data.db.CategoryEntity
 import dev.russell.moodsampler.data.db.CategoryType
 import dev.russell.moodsampler.data.db.SampleWithActivities
 import dev.russell.moodsampler.ui.capture.CaptureFormValues
+import dev.russell.moodsampler.ui.capture.commitPhotoOrNull
 import dev.russell.moodsampler.ui.graphViewModelFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -81,12 +82,17 @@ class EditSampleViewModel(
         }
     }
 
+    /** Set once Update or Delete is tapped, so a double tap can't run it twice. */
+    private var busy = false
+
     fun save(values: CaptureFormValues) {
         val current = loaded ?: return
         val valence = values.valence ?: return
         val arousal = values.arousal ?: return
+        if (busy) return
+        busy = true
         viewModelScope.launch {
-            val photo = values.newPhotoUri?.let { photoStore.commit(Uri.parse(it)) } ?: values.photoPath
+            val photo = values.newPhotoUri?.let { commitPhotoOrNull(photoStore, it) } ?: values.photoPath
             repository.updateAnswer(
                 current.sample.copy(
                     valence = valence.coerceIn(MoodScale.MIN, MoodScale.MAX),
@@ -115,6 +121,8 @@ class EditSampleViewModel(
     suspend fun addOption(type: CategoryType, label: String): Long? = categoryRepository.findOrAdd(type, label)
 
     fun delete() {
+        if (busy) return
+        busy = true
         viewModelScope.launch {
             repository.deleteAnswer(promptId)
             _state.value = EditUiState.Done

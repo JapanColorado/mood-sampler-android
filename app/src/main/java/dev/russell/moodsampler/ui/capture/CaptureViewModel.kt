@@ -176,12 +176,16 @@ class CaptureViewModel(
     private fun pastExpiry(sinceMs: Long): Boolean =
         clock.millis() - sinceMs > expiryMinutes * 60_000L
 
+    /** Set once Save is tapped: a second tap would save again and re-commit an already-moved photo. */
+    private var saving = false
+
     fun save(values: CaptureFormValues) {
-        if (_state.value != CaptureUiState.Answerable) return
+        if (_state.value != CaptureUiState.Answerable || saving) return
         val valence = values.valence ?: return
         val arousal = values.arousal ?: return
+        saving = true
         viewModelScope.launch {
-            val photo = values.newPhotoUri?.let { photoStore.commit(Uri.parse(it)) }
+            val photo = values.newPhotoUri?.let { commitPhotoOrNull(photoStore, it) }
             val ok = sampleRepository.saveAnswer(
                 SampleEntity(
                     promptId = promptId,
@@ -224,7 +228,7 @@ class CaptureViewModel(
     suspend fun addOption(type: CategoryType, label: String): Long? = categoryRepository.findOrAdd(type, label)
 
     fun skip(reason: String) {
-        if (_state.value != CaptureUiState.Answerable) return
+        if (_state.value != CaptureUiState.Answerable || saving) return
         viewModelScope.launch {
             scheduler.onPromptSkipped(promptId, reason)
             _state.value = CaptureUiState.Skipped
