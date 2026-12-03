@@ -245,7 +245,7 @@ class PromptScheduler(
 
         // PENDING prompts whose fire time passed without the alarm running
         // (device off, alarm revoked). Grace period avoids racing an in-flight alarm.
-        val stalePending = dao.overduePending(nowMs - FIRE_GRACE_MS)
+        val stalePending = dao.overduePending(nowMs - fireGraceMs())
         if (stalePending.isNotEmpty()) dao.markMissed(stalePending.map { it.id })
 
         // NOTIFIED prompts whose expiry alarm was delayed/lost.
@@ -268,12 +268,20 @@ class PromptScheduler(
         // and whose alarm hasn't been delivered yet must keep its alarm (re-armed in
         // the past it fires at once). Arming the following prompt instead would
         // replace the single alarm slot and silently turn this one into a miss.
-        val next = dao.nextPending(now.toEpochMilli() - FIRE_GRACE_MS) ?: run {
+        val next = dao.nextPending(now.toEpochMilli() - fireGraceMs()) ?: run {
             alarmManager.cancel(promptPendingIntent(0))
             return
         }
         setExactOrWindow(Instant.ofEpochMilli(next.scheduledAtEpochMs), promptPendingIntent(next.id))
     }
+
+    /**
+     * How long past its fire time a PENDING prompt still counts as in flight. Without
+     * exact-alarm access (API 31–32) the alarm may arrive up to [INEXACT_WINDOW_MS]
+     * late, so the sweep must not call it missed before that.
+     */
+    private fun fireGraceMs(): Long =
+        if (alarmManager.canScheduleExactAlarms()) FIRE_GRACE_MS else INEXACT_WINDOW_MS + FIRE_GRACE_MS
 
     private fun setExactOrWindow(at: Instant, pi: PendingIntent) {
         if (alarmManager.canScheduleExactAlarms()) {
