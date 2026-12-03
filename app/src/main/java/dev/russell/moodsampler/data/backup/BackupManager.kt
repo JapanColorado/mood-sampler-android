@@ -32,20 +32,27 @@ class BackupManager(
             ?: error("Could not open the destination for writing.")
     }
 
-    suspend fun snapshot(): Backup = Backup(
-        schemaVersion = AppDatabase.VERSION,
-        appVersionName = appVersionName,
-        exportedAtEpochMs = clock.millis(),
-        settings = settings.current().toDto(settings.deviceSaltOrNull()),
-        categories = db.categoryDao().getAll().map { it.toDto() },
-        prompts = db.scheduledPromptDao().getAll().map { it.toDto() },
-        samples = db.sampleDao().getAll().map { it.toDto() },
-        sampleActivities = db.sampleDao().getAllActivities().map { it.toDto() },
-        sampleDevices = db.sampleDao().getAllDevices().map { it.toDto() },
-        samplePainTypes = db.sampleDao().getAllPainTypes().map { it.toDto() },
-        sampleTags = db.sampleDao().getAllTags().map { it.toDto() },
-        sampleEmotions = db.sampleDao().getAllEmotions().map { it.toDto() },
-    )
+    suspend fun snapshot(): Backup {
+        val prefs = settings.current().toDto(settings.deviceSaltOrNull())
+        // One read transaction: an answer saved (or a prompt fired) mid-export can't leave
+        // the backup with a sample whose prompt row, or tag rows, were read before it existed.
+        return db.withTransaction {
+            Backup(
+                schemaVersion = AppDatabase.VERSION,
+                appVersionName = appVersionName,
+                exportedAtEpochMs = clock.millis(),
+                settings = prefs,
+                categories = db.categoryDao().getAll().map { it.toDto() },
+                prompts = db.scheduledPromptDao().getAll().map { it.toDto() },
+                samples = db.sampleDao().getAll().map { it.toDto() },
+                sampleActivities = db.sampleDao().getAllActivities().map { it.toDto() },
+                sampleDevices = db.sampleDao().getAllDevices().map { it.toDto() },
+                samplePainTypes = db.sampleDao().getAllPainTypes().map { it.toDto() },
+                sampleTags = db.sampleDao().getAllTags().map { it.toDto() },
+                sampleEmotions = db.sampleDao().getAllEmotions().map { it.toDto() },
+            )
+        }
+    }
 
     /** Parse and validate without touching the database. */
     suspend fun inspect(uri: Uri): Backup = withContext(Dispatchers.IO) {
