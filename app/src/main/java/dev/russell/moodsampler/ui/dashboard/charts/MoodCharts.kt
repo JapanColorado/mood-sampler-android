@@ -46,6 +46,7 @@ import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
 import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.fill
 import com.patrykandpatrick.vico.core.cartesian.CartesianChart
+import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModel
 import com.patrykandpatrick.vico.core.cartesian.Zoom
 import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
@@ -71,6 +72,7 @@ import dev.russell.moodsampler.ui.dashboard.Measure
 import dev.russell.moodsampler.ui.dashboard.PainLevelMood
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -134,19 +136,32 @@ private val MOOD_MAX = MoodScale.MAX.toDouble()
 private val dateFmt = DateTimeFormatter.ofPattern("MMM d")
 
 /**
- * The dates behind a time-series model's x indices. They ride in the model's extra
- * store so the axis always labels the model it is drawing: the model updates
- * asynchronously, so a formatter keyed on the composition's dates would briefly label
- * an older, longer model and return "" for its extra points, which Vico rejects with a
- * crash (seen when flipping the range quickly).
+ * Time-series x values are days since the range's first date, so the line spaces
+ * points by time: a week without answers shows as a week-wide gap, not as the next
+ * point. That first date rides in the model's extra store so the axis always labels
+ * the model it is drawing: the model updates asynchronously, so a formatter keyed on
+ * the composition's dates would briefly label an older model with the wrong dates.
  */
-private val DatesKey = ExtraStore.Key<List<LocalDate>>()
+private val FirstDateKey = ExtraStore.Key<LocalDate>()
+
+/** Each date's distance in days from the first (the list is in date order). */
+internal fun dayOffsets(dates: List<LocalDate>): List<Long> {
+    val first = dates.firstOrNull() ?: return emptyList()
+    return dates.map { ChronoUnit.DAYS.between(first, it) }
+}
+
+/** Days covered from the first date to the last, inclusive. */
+internal fun daySpan(dates: List<LocalDate>): Int =
+    if (dates.isEmpty()) 0 else ChronoUnit.DAYS.between(dates.first(), dates.last()).toInt() + 1
 
 private val dateFormatter = CartesianValueFormatter { context, value, _ ->
-    // Never "": Vico throws on an empty label. The fallback can't trigger while the dates travel with the model.
-    context.model.extraStore.getOrNull(DatesKey)?.getOrNull(value.toInt())?.format(dateFmt)
+    // Never "": Vico throws on an empty label. The fallback can't trigger while the first date travels with the model.
+    context.model.extraStore.getOrNull(FirstDateKey)?.plusDays(value.toLong())?.format(dateFmt)
         ?: value.toInt().toString()
 }
+
+/** One x step per day, however sparse the answers, so axis spacing counts days. */
+private val oneDayStep: (CartesianChartModel) -> Double = { 1.0 }
 
 @Composable
 private fun axisLabel(): TextComponent {
@@ -216,8 +231,8 @@ private fun FittedChart(
     )
 }
 
-/** Roughly [LABELS_PER_AXIS] date labels across, whatever the range. */
-private fun dateLabelSpacing(points: Int) = (points / LABELS_PER_AXIS).coerceAtLeast(1)
+/** Roughly [LABELS_PER_AXIS] date labels across, whatever the range ([days] long). */
+private fun dateLabelSpacing(days: Int) = (days / LABELS_PER_AXIS).coerceAtLeast(1)
 
 private const val LABELS_PER_AXIS = 4
 
@@ -226,11 +241,12 @@ fun MoodTimeSeriesChart(days: List<DayMood>, modifier: Modifier = Modifier) {
     val modelProducer = remember { CartesianChartModelProducer() }
     LaunchedEffect(days) {
         modelProducer.runTransaction {
+            val x = dayOffsets(days.map { it.date })
             lineSeries {
-                series(x = days.indices.toList(), y = days.map { it.valence })
-                series(x = days.indices.toList(), y = days.map { it.arousal })
+                series(x = x, y = days.map { it.valence })
+                series(x = x, y = days.map { it.arousal })
             }
-            extras { it[DatesKey] = days.map { day -> day.date } }
+            days.firstOrNull()?.let { first -> extras { it[FirstDateKey] = first.date } }
         }
     }
     val valenceColor = MoodChartColors.valence()
@@ -243,7 +259,8 @@ fun MoodTimeSeriesChart(days: List<DayMood>, modifier: Modifier = Modifier) {
                     rangeProvider = remember { CartesianLayerRangeProvider.fixed(minY = MOOD_MIN, maxY = MOOD_MAX) },
                 ),
                 startAxis = valueAxis(),
-                bottomAxis = labelAxis(dateFormatter, dateLabelSpacing(days.size)),
+                bottomAxis = labelAxis(dateFormatter, dateLabelSpacing(daySpan(days.map { it.date }))),
+                getXStep = oneDayStep,
             ),
             modelProducer = modelProducer,
             height = 220.dp,
@@ -261,8 +278,8 @@ fun PainTimeSeriesChart(days: List<DayPain>, modifier: Modifier = Modifier) {
     val modelProducer = remember { CartesianChartModelProducer() }
     LaunchedEffect(days) {
         modelProducer.runTransaction {
-            lineSeries { series(x = days.indices.toList(), y = days.map { it.pain }) }
-            extras { it[DatesKey] = days.map { day -> day.date } }
+            lineSeries { series(x = dayOffsets(days.map { it.date }), y = days.map { it.pain }) }
+            days.firstOrNull()?.let { first -> extras { it[FirstDateKey] = first.date } }
         }
     }
     val painColor = MoodChartColors.pain()
@@ -273,7 +290,8 @@ fun PainTimeSeriesChart(days: List<DayPain>, modifier: Modifier = Modifier) {
                 rangeProvider = remember { CartesianLayerRangeProvider.fixed(minY = 0.0, maxY = 10.0) },
             ),
             startAxis = valueAxis(),
-            bottomAxis = labelAxis(dateFormatter, dateLabelSpacing(days.size)),
+            bottomAxis = labelAxis(dateFormatter, dateLabelSpacing(daySpan(days.map { it.date }))),
+            getXStep = oneDayStep,
         ),
         modelProducer = modelProducer,
         height = 200.dp,
