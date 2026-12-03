@@ -256,7 +256,8 @@ sampling settings (including the auto-location and company-scan switches and
 the device-hash salt, so suggestions keep working after a restore, and the
 Claude model, never the API key) with ids preserved;
 restore replaces all local data and redraws the schedule. Restored prompts that
-were still PENDING but are already due are recorded as not delivered, not missed. Pre-v3 backups
+were still PENDING but are already due, or were showing and not yet expired, are
+recorded as not delivered, not missed. Pre-v3 backups
 restore fine: default activities get their groups, coordinates stay empty,
 pre-v9 backups gain the default pain types, and pre-v10 backups the default
 emotions.

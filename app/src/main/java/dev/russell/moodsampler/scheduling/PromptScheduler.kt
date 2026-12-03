@@ -173,17 +173,22 @@ class PromptScheduler(
     suspend fun onDataReplaced(): Unit = mutex.withLock {
         alarmManager.cancel(promptPendingIntent(0))
         notifier.cancelAll()
-        // Imported NOTIFIED rows can't be answered on this phone (their
-        // notification never existed here) — settle them as missed.
+        // Imported NOTIFIED rows can't be answered here: their notification is gone.
+        // One whose expiry had already passed was missed where it was shown; one still
+        // inside its expiry was cut short by the restore, so it isn't counted as missed.
+        val nowMs = clock.instant().toEpochMilli()
+        val expiryMs = settings.current().expiryMinutes * 60_000L
         val live = dao.allNotified()
         live.forEach {
             alarmManager.cancel(expiryPendingIntent(it.id))
             alarmManager.cancel(reshowPendingIntent(it.id))
         }
-        if (live.isNotEmpty()) dao.markMissed(live.map { it.id })
+        val (expired, cutShort) = live.partition { (it.notifiedAtEpochMs ?: it.scheduledAtEpochMs) + expiryMs <= nowMs }
+        if (expired.isNotEmpty()) dao.markMissed(expired.map { it.id })
+        cutShort.forEach { dao.markUndelivered(it.id, SkipReason.UNDELIVERED) }
         // Imported PENDING rows already due were never shown on this phone (and may have
         // been answered on the old one after the backup): not delivered rather than missed.
-        dao.markPastPendingUndelivered(clock.instant().toEpochMilli(), SkipReason.UNDELIVERED)
+        dao.markPastPendingUndelivered(nowMs, SkipReason.UNDELIVERED)
         sweepOverdueLocked()
         regenerateFutureLocked(settings.current().toSamplingConfig(), clock.instant())
     }
