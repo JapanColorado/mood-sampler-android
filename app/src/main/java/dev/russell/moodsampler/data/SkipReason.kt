@@ -14,6 +14,13 @@ object SkipReason {
     /** Skipped straight from the notification, without picking a reason. */
     const val NOTIFICATION = "notification"
 
+    /**
+     * Stored on a CANCELLED prompt that came due but never reached the user on this
+     * phone: notifications were off.
+     * Not a skip; CANCELLED keeps it out of the response rate.
+     */
+    const val UNDELIVERED = "undelivered"
+
     /** Choices offered on the capture screen's "Can't answer now" dialog. */
     val CAPTURE_CHOICES: List<Pair<String, String>> = listOf(
         BUSY to "Busy",

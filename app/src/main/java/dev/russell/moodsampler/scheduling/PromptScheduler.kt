@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import dev.russell.moodsampler.data.SkipReason
 import dev.russell.moodsampler.data.db.AppDatabase
 import dev.russell.moodsampler.data.db.PromptStatus
 import dev.russell.moodsampler.data.db.ScheduledPromptEntity
@@ -67,16 +68,26 @@ class PromptScheduler(
         armNextLocked(now)
     }
 
-    /** Alarm fired for [promptId]: notify if it is still PENDING, then roll the chain. */
+    /**
+     * Alarm fired for [promptId]: notify if it is still PENDING, then roll the chain.
+     * A prompt that can't be shown (notifications off) is recorded as undelivered —
+     * CANCELLED, so it doesn't count as missed — instead of waiting out its expiry.
+     */
     suspend fun onPromptAlarmFired(promptId: Long) {
         val config = settings.current().toSamplingConfig()
         val now = clock.instant()
-        // Guard against stale alarms for cancelled/answered prompts.
-        val updated = mutex.withLock { dao.markNotified(promptId, now.toEpochMilli()) }
-        if (updated == 1) {
+        val deliverable = notifier.canPost()
+        // Both updates only touch a PENDING row: a stale alarm for a cancelled or answered prompt does nothing.
+        val updated = mutex.withLock {
+            if (deliverable) dao.markNotified(promptId, now.toEpochMilli()) else dao.markUndelivered(promptId, SkipReason.UNDELIVERED)
+        }
+        if (deliverable && updated == 1) {
             val expiresAt = now.plusSeconds(config.expiryMinutes * 60L)
-            postNotification(promptId, now, expiresAt)
-            armExpiryAlarm(promptId, expiresAt)
+            if (postNotification(promptId, now, expiresAt)) {
+                armExpiryAlarm(promptId, expiresAt)
+            } else {
+                mutex.withLock { dao.markUndelivered(promptId, SkipReason.UNDELIVERED) }
+            }
         }
         ensureScheduled()
     }
@@ -113,13 +124,14 @@ class PromptScheduler(
         if (now.isBefore(expiresAt)) postNotification(promptId, now, expiresAt)
     }
 
-    private fun postNotification(promptId: Long, now: Instant, expiresAt: Instant) {
+    /** @return false when the notification could not be shown. */
+    private fun postNotification(promptId: Long, now: Instant, expiresAt: Instant): Boolean {
         val snooze = if (SnoozePolicy.canSnooze(now.toEpochMilli(), expiresAt.toEpochMilli())) {
             actionPendingIntent(promptId, AlarmReceiver.ACTION_SNOOZE, KIND_ACTION_SNOOZE)
         } else {
             null
         }
-        notifier.showPrompt(
+        return notifier.showPrompt(
             promptId = promptId,
             nowMs = now.toEpochMilli(),
             expiresAtMs = expiresAt.toEpochMilli(),

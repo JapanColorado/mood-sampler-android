@@ -184,6 +184,22 @@ class DaoTest {
     }
 
     @Test
+    fun markUndelivered_cancelsOnlyLivePromptsAndClearsNotifiedTime() = runTest {
+        val dao = db.scheduledPromptDao()
+        val pending = dao.insert(prompt(1_000))
+        val notified = dao.insert(prompt(2_000, PromptStatus.NOTIFIED).copy(notifiedAtEpochMs = 2_000))
+        val answered = dao.insert(prompt(3_000, PromptStatus.ANSWERED))
+        assertThat(dao.markUndelivered(pending, SkipReason.UNDELIVERED)).isEqualTo(1)
+        assertThat(dao.markUndelivered(notified, SkipReason.UNDELIVERED)).isEqualTo(1)
+        assertThat(dao.markUndelivered(answered, SkipReason.UNDELIVERED)).isEqualTo(0)
+        assertThat(dao.getById(pending)?.status).isEqualTo(PromptStatus.CANCELLED)
+        assertThat(dao.getById(pending)?.skipReason).isEqualTo(SkipReason.UNDELIVERED)
+        assertThat(dao.getById(notified)?.status).isEqualTo(PromptStatus.CANCELLED)
+        assertThat(dao.getById(notified)?.notifiedAtEpochMs).isNull()
+        assertThat(dao.getById(answered)?.status).isEqualTo(PromptStatus.ANSWERED)
+    }
+
+    @Test
     fun responseRateCounts_excludeCancelled() = runTest {
         val dao = db.scheduledPromptDao()
         dao.insertAll(

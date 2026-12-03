@@ -29,6 +29,7 @@ class PromptNotifier(private val context: Context) {
      * @param expiresAtMs when the prompt turns MISSED; drives the "expires in" text and the UI timeout.
      * @param snoozeIntent action shown only when there is enough time left to snooze (caller decides).
      * @param skipIntent records the prompt as skipped without opening the app.
+     * @return false when the notification could not be shown (notifications off).
      */
     fun showPrompt(
         promptId: Long,
@@ -36,8 +37,8 @@ class PromptNotifier(private val context: Context) {
         expiresAtMs: Long,
         snoozeIntent: PendingIntent?,
         skipIntent: PendingIntent,
-    ) {
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+    ): Boolean {
+        if (!canPost()) return false
 
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -65,13 +66,17 @@ class PromptNotifier(private val context: Context) {
             builder.addAction(R.drawable.ic_notification, "Remind me in 5 min", snoozeIntent)
         }
 
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(promptId.toInt(), builder.build())
+            true
         } catch (_: SecurityException) {
-            // POST_NOTIFICATIONS revoked between check and notify; the prompt
-            // will simply expire as MISSED.
+            // POST_NOTIFICATIONS revoked between the check and the notify.
+            false
         }
     }
+
+    /** Whether a prompt notification can reach the user right now. */
+    fun canPost(): Boolean = canPost(context)
 
     fun cancel(promptId: Long) {
         NotificationManagerCompat.from(context).cancel(promptId.toInt())
@@ -83,5 +88,16 @@ class PromptNotifier(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "prompts"
+
+        /**
+         * False when the app's notifications are off (including a denied POST_NOTIFICATIONS)
+         * or the user blocked the prompt channel on its own.
+         */
+        fun canPost(context: Context): Boolean {
+            val manager = NotificationManagerCompat.from(context)
+            if (!manager.areNotificationsEnabled()) return false
+            val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return true
+            return channel.importance != NotificationManager.IMPORTANCE_NONE
+        }
     }
 }

@@ -55,6 +55,16 @@ interface ScheduledPromptDao {
     )
     suspend fun markSkipped(id: Long, reason: String): Int
 
+    /**
+     * The prompt came due but couldn't be shown (notifications off, or the post failed):
+     * record it as not delivered rather than missed.
+     */
+    @Query(
+        """UPDATE scheduled_prompt SET status = 'CANCELLED', notifiedAtEpochMs = NULL, skipReason = :reason
+           WHERE id = :id AND status IN ('PENDING', 'NOTIFIED')"""
+    )
+    suspend fun markUndelivered(id: Long, reason: String): Int
+
     /** The user deleted this prompt's answer: drop it from stats rather than count it as missed. */
     @Query(
         """UPDATE scheduled_prompt SET status = 'CANCELLED', answeredAtEpochMs = NULL

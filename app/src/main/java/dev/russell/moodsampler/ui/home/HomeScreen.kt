@@ -50,13 +50,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.russell.moodsampler.BuildConfig
 import dev.russell.moodsampler.appGraph
 import dev.russell.moodsampler.scheduling.DeviceClock
+import dev.russell.moodsampler.scheduling.PromptNotifier
 import dev.russell.moodsampler.ui.components.Aside
 import dev.russell.moodsampler.ui.components.BigStat
 import dev.russell.moodsampler.ui.components.Eyebrow
@@ -83,12 +83,10 @@ fun HomeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var notificationsEnabled by remember {
-        mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
-    }
+    var notificationsEnabled by remember { mutableStateOf(PromptNotifier.canPost(context)) }
     var now by remember { mutableStateOf(LocalDateTime.now(DeviceClock)) }
     LifecycleResumeEffect(Unit) {
-        notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        notificationsEnabled = PromptNotifier.canPost(context)
         now = LocalDateTime.now(DeviceClock)
         onPauseOrDispose { }
     }
@@ -120,8 +118,8 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
                 Text(
-                    "Prompts can't reach you, so no data gets collected. " +
-                        "Enable notifications to start sampling.",
+                    "Prompts can't reach you, so nothing is being collected. Prompts that come due " +
+                        "meanwhile aren't counted as missed. Turn notifications on to keep sampling.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )

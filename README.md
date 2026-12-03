@@ -28,7 +28,9 @@ mood and time use — unlike diaries, which oversample memorable moments.
   (09:00–01:00 is a 16-hour day), and those small-hours prompts stay grouped with
   the day that started them everywhere — stats, charts, and export
 - Prompts expire (default 20 min) and are recorded as **missed** so response
-  rates stay honest; expired prompts can't be answered late
+  rates stay honest; expired prompts can't be answered late. A prompt that comes
+  due while notifications are off is recorded as not delivered (excluded from the
+  response rate, like a cancelled one), and Home warns that notifications are off
 - Notification actions: **Remind me in 5 min** (only while enough time is left;
   never extends the window) and **Skip**. The capture screen's "Can't answer
   now" records a skip *reason* (busy, driving, sleeping, not safe, other) —
@@ -213,8 +215,10 @@ for every version; migrations are explicit — there is no destructive fallback)
 
 - `scheduled_prompt` — one row per scheduled prompt, status PENDING → NOTIFIED →
   ANSWERED/MISSED, or CANCELLED (settings change, the user deleted the
-  answer, or drawn for a day whose windows had all passed when it was first
-  scheduled). `skipReason` is set when a MISSED prompt was declined on purpose.
+  answer, drawn for a day whose windows had all passed when it was first
+  scheduled, or not delivered). `skipReason` is set when a MISSED prompt was
+  declined on purpose, and is `undelivered` on a CANCELLED prompt that came due
+  while notifications were off.
 - `sample` — the answers: `valence` and `arousal` (energy) as integers 0–10
   (v6; v5 used 1–10 and v4 and earlier −1..1 slider values, both converted on migration), `pain` 0–10
   (null for samples recorded before v2), place and company ids, note (the
