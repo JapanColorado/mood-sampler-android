@@ -246,4 +246,40 @@ class ScheduleGeneratorTest {
         val b = ScheduleGenerator(Random(2)).generateDay(date, zone, config)
         assertThat(a.map { it.fireAt }).isNotEqualTo(b.map { it.fireAt })
     }
+
+    @Test
+    fun midDayRedrawKeepsTheGapFromPromptsAlreadyShown() {
+        val date = LocalDate.of(2026, 6, 1)
+        val now = date.atTime(12, 0).atZone(zone).toInstant()
+        val gap = Duration.ofMinutes(config.minGapMinutes.toLong())
+        repeat(500) { seed ->
+            // Shown at 11:58, and one still due at 12:20: both must stay clear of the new draw.
+            val existing = listOf(now.minusSeconds(120), now.plus(Duration.ofMinutes(20)))
+            val prompts = ScheduleGenerator(Random(seed)).generateDay(date, zone, config, existing, onlyAfter = now)
+            prompts.filter { it.fireAt.isAfter(now) }.forEach { p ->
+                existing.forEach { e -> assertThat(Duration.between(e, p.fireAt).abs()).isAtLeast(gap) }
+            }
+        }
+    }
+
+    @Test
+    fun promptsBeforeOnlyAfterNeedNotKeepClear() {
+        // Every draw before "now" is dropped by the caller anyway, so an existing prompt
+        // sitting on it must not force the generator into its relaxed fallback.
+        val date = LocalDate.of(2026, 6, 1)
+        val now = date.atTime(21, 59).atZone(zone).toInstant()
+        val existing = (0 until 13 * 60 step 5).map { date.atTime(9, 0).plusMinutes(it.toLong()).atZone(zone).toInstant() }
+        val prompts = ScheduleGenerator(Random(3)).generateDay(date, zone, config, existing, onlyAfter = now)
+        assertThat(prompts).hasSize(config.windowsPerDay)
+    }
+
+    @Test
+    fun impossibleGapDropsOnlyCrowdedPrompts() {
+        // Existing prompts every 10 min all day leave no room: nothing new after "now" may fire.
+        val date = LocalDate.of(2026, 6, 1)
+        val now = date.atTime(9, 0).atZone(zone).toInstant()
+        val existing = (0..13 * 60 step 10).map { date.atTime(9, 0).plusMinutes(it.toLong()).atZone(zone).toInstant() }
+        val prompts = ScheduleGenerator(Random(5)).generateDay(date, zone, config, existing, onlyAfter = now)
+        assertThat(prompts.filter { it.fireAt.isAfter(now) }).isEmpty()
+    }
 }

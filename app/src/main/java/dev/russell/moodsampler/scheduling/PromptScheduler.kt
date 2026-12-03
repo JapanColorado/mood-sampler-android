@@ -11,6 +11,7 @@ import dev.russell.moodsampler.data.db.ScheduledPromptEntity
 import dev.russell.moodsampler.data.settings.OnboardingGate
 import dev.russell.moodsampler.data.settings.SettingsRepository
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -258,7 +259,14 @@ class PromptScheduler(
     }
 
     private suspend fun generateInto(date: LocalDate, config: SamplingConfig, onlyAfter: Instant?) {
-        val generated = generator.generateDay(date, clock.zone, config)
+        // Keep clear of prompts already fired or still due around this day: after a mid-day
+        // redraw, a new prompt must not land within the minimum gap of one shown earlier.
+        val dayStart = date.atStartOfDay(clock.zone).toInstant()
+        val keepClearOf = dao.standingPromptTimes(
+            dayStart.minus(Duration.ofDays(1)).toEpochMilli(),
+            dayStart.plus(Duration.ofDays(3)).toEpochMilli(),
+        ).map(Instant::ofEpochMilli)
+        val generated = generator.generateDay(date, clock.zone, config, keepClearOf, onlyAfter)
         val prompts = rowsForDay(generated, onlyAfter, dayHasRows = { dao.hasDate(date.toString()) })
         if (prompts.isNotEmpty()) dao.insertAll(prompts)
     }

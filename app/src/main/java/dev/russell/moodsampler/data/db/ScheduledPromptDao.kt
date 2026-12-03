@@ -82,6 +82,16 @@ interface ScheduledPromptDao {
     @Query("UPDATE scheduled_prompt SET status = 'CANCELLED' WHERE status = 'PENDING' AND scheduledAtEpochMs > :nowMs")
     suspend fun cancelFuturePending(nowMs: Long): Int
 
+    /**
+     * When each prompt that still stands (not CANCELLED) between [fromMs] and [toMs]
+     * reached the user, or is due to: a redraw keeps the minimum gap from these.
+     */
+    @Query(
+        """SELECT COALESCE(notifiedAtEpochMs, scheduledAtEpochMs) FROM scheduled_prompt
+           WHERE status != 'CANCELLED' AND scheduledAtEpochMs BETWEEN :fromMs AND :toMs"""
+    )
+    suspend fun standingPromptTimes(fromMs: Long, toMs: Long): List<Long>
+
     @Query("SELECT COUNT(*) FROM scheduled_prompt WHERE status = :status AND scheduledAtEpochMs >= :sinceMs")
     suspend fun countByStatusSince(status: PromptStatus, sinceMs: Long): Int
 
