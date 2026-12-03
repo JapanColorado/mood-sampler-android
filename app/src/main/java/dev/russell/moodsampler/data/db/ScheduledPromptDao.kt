@@ -65,6 +65,13 @@ interface ScheduledPromptDao {
     )
     suspend fun markUndelivered(id: Long, reason: String): Int
 
+    /** PENDING prompts already due by [nowMs] that never reached this phone (a restored backup's): not delivered, not missed. */
+    @Query(
+        """UPDATE scheduled_prompt SET status = 'CANCELLED', skipReason = :reason
+           WHERE status = 'PENDING' AND scheduledAtEpochMs <= :nowMs"""
+    )
+    suspend fun markPastPendingUndelivered(nowMs: Long, reason: String): Int
+
     /** The user deleted this prompt's answer: drop it from stats rather than count it as missed. */
     @Query(
         """UPDATE scheduled_prompt SET status = 'CANCELLED', answeredAtEpochMs = NULL

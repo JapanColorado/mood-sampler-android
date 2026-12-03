@@ -200,6 +200,18 @@ class DaoTest {
     }
 
     @Test
+    fun markPastPendingUndelivered_leavesFutureAndConcludedRows() = runTest {
+        val dao = db.scheduledPromptDao()
+        val past = dao.insert(prompt(1_000))
+        val missed = dao.insert(prompt(1_500, PromptStatus.MISSED))
+        val future = dao.insert(prompt(5_000))
+        assertThat(dao.markPastPendingUndelivered(2_000, SkipReason.UNDELIVERED)).isEqualTo(1)
+        assertThat(dao.getById(past)?.status).isEqualTo(PromptStatus.CANCELLED)
+        assertThat(dao.getById(missed)?.status).isEqualTo(PromptStatus.MISSED)
+        assertThat(dao.getById(future)?.status).isEqualTo(PromptStatus.PENDING)
+    }
+
+    @Test
     fun responseRateCounts_excludeCancelled() = runTest {
         val dao = db.scheduledPromptDao()
         dao.insertAll(

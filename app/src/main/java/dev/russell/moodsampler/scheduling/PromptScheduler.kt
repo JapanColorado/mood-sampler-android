@@ -180,6 +180,9 @@ class PromptScheduler(
             alarmManager.cancel(reshowPendingIntent(it.id))
         }
         if (live.isNotEmpty()) dao.markMissed(live.map { it.id })
+        // Imported PENDING rows already due were never shown on this phone (and may have
+        // been answered on the old one after the backup): not delivered rather than missed.
+        dao.markPastPendingUndelivered(clock.instant().toEpochMilli(), SkipReason.UNDELIVERED)
         sweepOverdueLocked()
         regenerateFutureLocked(settings.current().toSamplingConfig(), clock.instant())
     }

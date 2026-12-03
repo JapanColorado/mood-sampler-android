@@ -16,7 +16,7 @@ object SkipReason {
 
     /**
      * Stored on a CANCELLED prompt that came due but never reached the user on this
-     * phone: notifications were off.
+     * phone: notifications were off, or it was a past prompt carried in by a backup.
      * Not a skip; CANCELLED keeps it out of the response rate.
      */
     const val UNDELIVERED = "undelivered"

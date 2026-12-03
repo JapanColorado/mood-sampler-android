@@ -218,7 +218,7 @@ for every version; migrations are explicit — there is no destructive fallback)
   answer, drawn for a day whose windows had all passed when it was first
   scheduled, or not delivered). `skipReason` is set when a MISSED prompt was
   declined on purpose, and is `undelivered` on a CANCELLED prompt that came due
-  while notifications were off.
+  while notifications were off or was a past PENDING prompt in a restored backup.
 - `sample` — the answers: `valence` and `arousal` (energy) as integers 0–10
   (v6; v5 used 1–10 and v4 and earlier −1..1 slider values, both converted on migration), `pain` 0–10
   (null for samples recorded before v2), place and company ids, note (the
@@ -255,7 +255,8 @@ JSON backup (`Settings → Back up to file…`) contains every table plus the
 sampling settings (including the auto-location and company-scan switches and
 the device-hash salt, so suggestions keep working after a restore, and the
 Claude model, never the API key) with ids preserved;
-restore replaces all local data and redraws the schedule. Pre-v3 backups
+restore replaces all local data and redraws the schedule. Restored prompts that
+were still PENDING but are already due are recorded as not delivered, not missed. Pre-v3 backups
 restore fine: default activities get their groups, coordinates stay empty,
 pre-v9 backups gain the default pain types, and pre-v10 backups the default
 emotions.
