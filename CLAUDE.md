@@ -1,30 +1,14 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-Mood Sampler (`dev.russell.moodsampler`): an Android app (Kotlin, Jetpack Compose / Material 3, single `app` module) for random **experience sampling**. It prompts the user at random moments during waking hours and records a quick mood/activity capture. `README.md` has the full feature list, the data model, and an 18-step manual verification checklist to run on a phone.
+Mood Sampler (`dev.russell.moodsampler`): an Android app (Kotlin, Jetpack Compose / Material 3, single `app` module) for random **experience sampling**. It prompts the user at random moments during waking hours and records a quick mood/activity capture. `README.md` has the feature list, setup and pixi tasks, the data model and a manual verification checklist. The shared change → emulator → push → release loop, versioning and signing rules are in `~/Projects/Android-Apps/CLAUDE.md`.
 
 ## Commands
 
-pixi tasks wrap `./gradlew` (the wrapper pins Gradle 8.11.1; pixi supplies JDK 21). Run `pixi task list` to see them all.
+`pixi run check` is what CI runs (lint + unit tests). Other tasks: README's "Building" section or `pixi task list`. The Gradle wrapper pins 8.11.1; pixi supplies JDK 21.
 
-```sh
-pixi run test             # JVM unit tests (./gradlew testDebugUnitTest)
-pixi run lint             # ./gradlew lintDebug
-pixi run build-debug      # assembleDebug; `build` = assembleRelease (minified, signed only if keystore.properties exists, else debug-signed)
-pixi run run-debug        # install debug on the connected adb device and launch it
-pixi run connected-test   # instrumented tests (Room migrations, backup import); needs a device
-pixi run alarms           # dumpsys the armed AlarmManager alarms
-pixi run logs             # logcat filtered to tag "MoodSampler"
-```
+Single test: `./gradlew testDebugUnitTest --tests 'dev.russell.moodsampler.scheduling.ScheduleGeneratorTest'` (append `.methodName` for one method). Instrumented (`pixi run connected-test`: DAO, migrations, backup import): `./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.russell.moodsampler.data.MigrationTest`.
 
-Single test: `./gradlew testDebugUnitTest --tests 'dev.russell.moodsampler.scheduling.ScheduleGeneratorTest'` (append `.methodName` to run one method). For an instrumented test: `./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.russell.moodsampler.data.MigrationTest`.
-
-The debug build uses the appId `dev.russell.moodsampler.debug`, so it installs alongside the release build. The debug build also puts "fire test prompt in 10 s" and "seed 30 days of fake data" buttons on Home (`BuildConfig.DEBUG`).
-
-## Releases
-
-Every push to `main` that passes `.github/workflows/ci.yml` (the same checks as `pixi run check`) publishes a signed APK as a GitHub release tagged `v<versionName>`. Obtainium on the phone installs it. Pushes that touch only docs don't release. `versionCode` is the commit count and `versionName` is `<base>.<count>`: bump the base in `app/build.gradle.kts` by hand, never hard-code `versionCode`, and never rewrite `main`'s history. CI signs with the keystore in the repo secrets, which must stay the key the installed app was signed with (the workflow's `EXPECTED_CERT_SHA256` enforces this). The shared change → emulator → push loop is in `~/Projects/Android-Apps/CLAUDE.md`.
+The debug build (`.debug` appId) adds "fire test prompt in 10 s" and "seed 30 days of fake data" buttons on Home (`BuildConfig.DEBUG`). The base `versionName` lives in `app/build.gradle.kts`.
 
 ## Architecture
 
@@ -39,7 +23,7 @@ Every push to `main` that passes `.github/workflows/ci.yml` (the same checks as 
 - **Sampling days are not calendar days.** If the end time is earlier than the start time, the day runs past midnight. Use `SamplingConfig.samplingDayFor` whenever you group by day (stats, charts, CSV, History).
 - **Time zones**: always use `DeviceClock`, which re-reads the system zone on every call, never `Clock.systemDefaultZone()`. Prompts are stored as instants. When the zone changes, `ensureScheduled` redraws the future schedule.
 - **Never show upcoming prompt times in the UI.** Anticipation biases the sampling.
-- **Data** (`data/`): Room (`data/db/`), DataStore settings (`data/settings/`), `CsvExporter`, a JSON backup/restore (`data/backup/`), `PhotoStore` (photos live in `filesDir`; the sample stores only the file name), and a one-shot foreground location fix plus `PlaceMatcher`, which suggests a place from nearby past answers, and (`data/bluetooth/`) a few-second BLE scan whose salted device hashes feed `CompanyMatcher`, which suggests company the same way. `OnboardingGate` stops any scheduling until onboarding finishes.
+- **Data** (`data/`): Room (`data/db/`), DataStore settings (`data/settings/`), `CsvExporter`, JSON backup/restore (`data/backup/`) and `PhotoStore` (photos live in `filesDir`; the sample stores only the file name). Suggestions: a one-shot foreground location fix feeds `PlaceMatcher` (`data/location/`), which suggests a place from nearby past answers; a few-second BLE scan's salted device hashes feed `CompanyMatcher` (`data/bluetooth/`), which suggests company the same way. `OnboardingGate` stops any scheduling until onboarding finishes.
 - **Claude capture assist** (`data/claude/`): `CaptureAssistant` sends the narration (the sample's `note`), photo and option labels to the Anthropic API through the official Java SDK (`ClaudeClient`, structured output) and maps the reply onto category ids, adding new options via `CategoryRepository.findOrAdd`. Prompt text, schema and reply cleanup are pure in `AssistPrompt` (unit-tested). Claude fills place, activities, company, pain types and emotions (at most 3), but never sets valence, energy or the pain number. The API key lives in its own DataStore (`ClaudeKeyStore`), excluded from the JSON backup and from Android backup (`res/xml/data_extraction_rules.xml`).
 
 ## Database changes

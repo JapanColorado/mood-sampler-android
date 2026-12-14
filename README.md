@@ -94,7 +94,7 @@ mood and time use — unlike diaries, which oversample memorable moments.
   Other
 - Editable activity/place/company/pain-type/emotion lists: rename, regroup, reorder, archive and
   restore, with per-item usage counts, plus "Clear unused" per list to delete the
-  options no sample uses; 28 default activities, 16 default
+  options no sample uses; 27 default activities, 16 default
   places, 12 default pain types and 24 default emotions
 - CSV export via the share sheet; full JSON backup and restore; "Delete all
   data" (answers and prompts only — categories and settings stay) behind a
@@ -118,23 +118,24 @@ pixi run bootstrap    # only if gradle/wrapper is missing
 Day-to-day (pixi tasks wrap `./gradlew`):
 
 ```sh
-pixi run build            # assembleRelease (signed if keystore.properties exists, else debug-signed)
-pixi run install          # build + install release on the connected phone
+pixi run build            # assembleRelease (minified; signed if keystore.properties exists, else debug-signed)
+pixi run install          # build + install release on the connected device
 pixi run run              # install release + launch
-pixi run build-debug / install-debug / run-debug   # debug variant (.debug appId)
-pixi run test             # JVM unit tests (schedule generator, CSV format)
-pixi run lint             # Android lint
-pixi run connected-test   # instrumented Room DAO tests (device required)
+pixi run build-debug / install-debug / run-debug   # debug variant (.debug appId, installs alongside release)
+pixi run check            # lint + unit tests, what CI runs
+pixi run test             # JVM unit tests only
+pixi run lint             # Android lint only
+pixi run connected-test   # instrumented tests: DAO, Room migrations, backup import (device required)
 pixi run alarms           # inspect armed alarms via dumpsys
-pixi run logs             # filtered logcat
+pixi run logs             # logcat filtered to tag MoodSampler
+pixi run clean            # delete build outputs
 ```
 
-The debug build id is `dev.russell.moodsampler.debug`, so it never
-collides with a release install.
+## Manual verification checklist
 
-## Manual verification checklist (phone over USB)
+On a connected device or emulator with the debug build.
 
-1. `pixi run run` — app opens; grant the notification permission.
+1. `pixi run run-debug` — app opens; grant the notification permission.
 2. Home → **Debug: fire test prompt in 10 s**, lock the phone → notification
    appears on the lock screen; tapping it opens the capture screen; saving
    bumps today's answered count.
@@ -168,32 +169,24 @@ collides with a release install.
     (no Home flash), grant notifications, **Start sampling** → Settings →
     **Restore from file…** → confirm → History/Insights match, editing an old
     entry works, `pixi run alarms` shows one re-armed prompt alarm.
-14. Install over a v1 database (real data): Settings lists the new
-    activities/places with "Other" last, old samples keep their activity, and
-    onboarding is skipped.
-15. Install over a v2 database: Settings → Activities shows group headers with
-    the defaults sorted into them and any custom activity under "Other"; old
-    samples are intact. Tap an activity → change its group → the capture
-    screen regroups it.
-16. Settings → "Record location with each answer" on → **Allow location** →
-    fire a test prompt → the "Where are you?" caption reads "Finding
-    location…" then "📍 Location captured (±N m)"; pick "Home", Save. Fire
-    another prompt at the same spot → "Home" is pre-selected and the caption
-    says "suggested: Home"; **More…** shows the full place list. CSV export
-    has lat/lon/accuracy in the last three columns.
-17. Switch the setting off (or deny the permission) → the next prompt shows no
+14. Settings → "Record location with each answer" on → **Allow location** →
+    fire a test prompt → the "Where" caption reads "locating…" then
+    "located ±N m"; pick "Home", Save. Fire another prompt at the same spot →
+    "Home" is pre-selected; **More…** shows the full place list. CSV export
+    has lat/lon/accuracy filled in.
+15. Switch the setting off (or deny the permission) → the next prompt shows no
     caption, nothing is pre-selected, saving works, CSV lat/lon are empty.
-18. Settings → "Suggest company from nearby devices" on → **Allow nearby
+16. Settings → "Suggest company from nearby devices" on → **Allow nearby
     devices** → fire a test prompt → the "With" row reads "checking nearby
     devices…" for a few seconds and shows every option without a tap. Answer a
     few prompts with a Bluetooth device (watch, earbuds, speaker) close by and
     the same company, plus a couple with a different company away from it →
     the next prompt near that device pre-selects that company. With Bluetooth off the caption
     says "Bluetooth off" and Alone stays pre-selected; tapping Alone clears it.
-19. With no Claude key, fire a test prompt → the Manual section is open and a
+17. With no Claude key, fire a test prompt → the Manual section is open and a
     caption points to Settings; the form saves as before. Settings → *Fill in
     with Claude* → paste a key → "API key saved (…abcd)"; pick Haiku 5.5.
-20. Fire a test prompt → Manual is collapsed → tap the mic, allow the
+18. Fire a test prompt → Manual is collapsed → tap the mic, allow the
     microphone, say "Reading on the couch at home with my partner, bit of a
     headache, worried about tomorrow's deadline" → the words stream into the box.
     Add a photo, tap **Fill in with Claude** → a spinner, then a summary and
@@ -201,7 +194,7 @@ collides with a release install.
     types show Headache, Feeling shows Anxious (or similar). Remove a tag, tap
     valence and energy, Save → History shows the summary, emotions and `#tags`;
     CSV `pain_types`, `summary`, `tags`, `emotions` are filled.
-21. Fire a test prompt, say "Having dinner, my sister just told a great joke",
+19. Fire a test prompt, say "Having dinner, my sister just told a great joke",
     **Fill in with Claude** → the With row moves from Alone to Family. On the next
     one, say "Worried about my mom, she hasn't texted back" → it stays on Alone.
     Pick a place by hand, then **Fill in again** → your place stays. Airplane
@@ -219,31 +212,22 @@ for every version; migrations are explicit — there is no destructive fallback)
   scheduled, or not delivered). `skipReason` is set when a MISSED prompt was
   declined on purpose, and is `undelivered` on a CANCELLED prompt that came due
   while notifications were off or was a past PENDING prompt in a restored backup.
-- `sample` — the answers: `valence` and `arousal` (energy) as integers 0–10
-  (v6; v5 used 1–10 and v4 and earlier −1..1 slider values, both converted on migration), `pain` 0–10
-  (null for samples recorded before v2), place and company ids, note (the
-  narration), and
-  (v3) `latitude`/`longitude`/`accuracyM`/`fixAtEpochMs` — all null when
-  location was off, denied or unavailable. `photoPath` (v4) is the file name
-  of an optional photo in private app storage. `summary` (v9) is Claude's
-  one-line summary, null when Claude wasn't asked.
+- `sample` — the answers: `valence` and `arousal` (energy) as integers 0–10,
+  `pain` 0–10 (null for samples recorded before v2), place and company ids,
+  note (the narration), `latitude`/`longitude`/`accuracyM`/`fixAtEpochMs` (all
+  null when location was off, denied or unavailable), `photoPath` (file name of
+  an optional photo in private app storage) and `summary` (Claude's one-line
+  summary, null when Claude wasn't asked).
 - `sample_activity` — many-to-many sample ↔ activity (a sample can tag several).
-- `sample_pain` (v9) — many-to-many sample ↔ pain type (PAIN categories).
-- `sample_tag` (v9) — Claude's free-form tags per sample, lower-case.
-- `sample_emotion` (v10) — many-to-many sample ↔ emotion (EMOTION categories).
-- `sample_device` (v8) — salted hashes of the Bluetooth devices nearby while a
+- `sample_pain` — many-to-many sample ↔ pain type (PAIN categories).
+- `sample_tag` — Claude's free-form tags per sample, lower-case.
+- `sample_emotion` — many-to-many sample ↔ emotion (EMOTION categories).
+- `sample_device` — salted hashes of the Bluetooth devices nearby while a
   sample was answered; trains company suggestions. Not in the CSV.
 - `category` — editable activity/place/company/pain-type/emotion lists; a used category is
   archived, never deleted, so history keeps its labels. Only categories no sample
-  references can be deleted ("Clear unused"). `groupKey` (v3) is the `ActivityGroup` of an
-  activity. The v1→v2 migration back-fills the new default labels for existing
-  installs, skipping any the user already has; v2→v3 assigns groups to the
-  default activity labels and puts everything else in `OTHER`. v6→v7 archives
-  the default "Other" activity (the capture form's "Other…" chip adds a named
-  option instead); samples already tagged with it keep it. v7→v8 adds the
-  empty `sample_device` table. v8→v9 adds `sample.summary`, the empty
-  `sample_pain` and `sample_tag` tables, and the default pain types. v9→v10
-  adds the empty `sample_emotion` table and the default emotions.
+  references can be deleted ("Clear unused"). `groupKey` is the `ActivityGroup` of an
+  activity.
 
 CSV columns: `scheduled_at_iso, answered_at_iso, status, skip_reason, latency_s,
 valence, arousal, pain, activities, location, social, note, latitude,
