@@ -105,12 +105,12 @@ mood and time use — unlike diaries, which oversample memorable moments.
 Every push to `main` that passes CI publishes a signed APK on the [Releases page](https://github.com/JapanColorado/mood-sampler-android/releases). To install it and get updates automatically, add `https://github.com/JapanColorado/mood-sampler-android` as a GitHub source in [Obtainium](https://github.com/ImranR98/Obtainium).
 
 Requires [pixi](https://pixi.sh) (it supplies JDK 21) and an Android SDK at
-`~/Android/Sdk` (exported as `ANDROID_HOME` on pixi activation). Never run
+`~/.android/sdk` (exported as `ANDROID_HOME` on pixi activation). Never run
 `./gradlew` outside pixi. First-time setup on a fresh machine:
 
 ```sh
-sdkmanager --sdk_root=$HOME/Android/Sdk "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-yes | sdkmanager --sdk_root=$HOME/Android/Sdk --licenses
+sdkmanager --sdk_root=$HOME/.android/sdk "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+yes | sdkmanager --sdk_root=$HOME/.android/sdk --licenses
 pixi install          # one-time: fetches the JDK (and gradle for the wrapper bootstrap)
 pixi run bootstrap    # only if gradle/wrapper is missing
 ```
