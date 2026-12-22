@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Mood Sampler (`dev.russell.moodsampler`): an Android app (Kotlin, Jetpack Compose / Material 3, single `app` module) for random **experience sampling**. It prompts the user at random moments during waking hours and records a quick mood/activity capture. `README.md` has the feature list, setup and pixi tasks, the data model and a manual verification checklist. The shared change → emulator → push → release loop, versioning and signing rules are in `~/Projects/Android-Apps/CLAUDE.md`.
+Mood Sampler (`dev.russell.moodsampler`): an Android app (Kotlin, Jetpack Compose / Material 3, single `app` module) for random **experience sampling**. It prompts the user at random moments during waking hours and records a quick mood/activity capture. `README.md` has the feature list, setup and pixi tasks, the data model and a manual verification checklist. The shared change → emulator → push → release loop, versioning and signing rules are in `~/Code/android/CLAUDE.md`.
 
 ## Commands
 
