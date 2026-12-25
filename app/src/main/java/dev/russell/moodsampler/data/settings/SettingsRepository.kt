@@ -2,6 +2,7 @@ package dev.russell.moodsampler.data.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -16,6 +17,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -31,6 +33,8 @@ data class AppSettings(
     val autoCompany: Boolean = true,
     /** [ClaudeModel.id] used to fill a capture from the narration. */
     val claudeModel: String = ClaudeModel.DEFAULT.id,
+    /** Null while Insights is still locked; see [InsightsReveal]. */
+    val insightsReveal: InsightsReveal? = null,
 ) {
     fun toSamplingConfig() = SamplingConfig(
         dayStart = LocalTime.ofSecondOfDay(dayStartMinutes * 60L),
@@ -53,7 +57,14 @@ class SettingsRepository(private val context: Context) {
         val AUTO_COMPANY = booleanPreferencesKey("auto_company")
         val DEVICE_SALT = stringPreferencesKey("device_salt")
         val CLAUDE_MODEL = stringPreferencesKey("claude_model")
+        val INSIGHTS_REVEAL = stringPreferencesKey("insights_reveal")
     }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** An unreadable record only means guessing again, so it must not take the settings down with it. */
+    private fun decodeReveal(text: String): InsightsReveal? =
+        runCatching { json.decodeFromString(InsightsReveal.serializer(), text) }.getOrNull()
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         val defaults = AppSettings()
@@ -66,6 +77,7 @@ class SettingsRepository(private val context: Context) {
             autoLocation = prefs[Keys.AUTO_LOCATION] ?: defaults.autoLocation,
             autoCompany = prefs[Keys.AUTO_COMPANY] ?: defaults.autoCompany,
             claudeModel = prefs[Keys.CLAUDE_MODEL] ?: defaults.claudeModel,
+            insightsReveal = prefs[Keys.INSIGHTS_REVEAL]?.let(::decodeReveal),
         )
     }
 
@@ -92,6 +104,18 @@ class SettingsRepository(private val context: Context) {
     suspend fun setClaudeModel(model: ClaudeModel) =
         context.dataStore.edit { it[Keys.CLAUDE_MODEL] = model.id }
 
+    /** Null locks Insights again. */
+    suspend fun setInsightsReveal(reveal: InsightsReveal?) =
+        context.dataStore.edit { it.putReveal(reveal) }
+
+    private fun MutablePreferences.putReveal(reveal: InsightsReveal?) {
+        if (reveal == null) {
+            remove(Keys.INSIGHTS_REVEAL)
+        } else {
+            this[Keys.INSIGHTS_REVEAL] = json.encodeToString(InsightsReveal.serializer(), reveal)
+        }
+    }
+
     suspend fun setOnboardingDone() =
         context.dataStore.edit { it[Keys.ONBOARDING_DONE] = true }
 
@@ -107,6 +131,8 @@ class SettingsRepository(private val context: Context) {
             // Restored device hashes only match future scans under the salt they were made with.
             dto.deviceSalt?.let { salt -> it[Keys.DEVICE_SALT] = salt }
             dto.claudeModel?.let { id -> it[Keys.CLAUDE_MODEL] = ClaudeModel.parse(id).id }
+            // The guesses belong to the data being replaced; a backup without any locks Insights again.
+            it.putReveal(dto.insightsReveal)
         }
 
     /** Salt for hashing nearby devices, or null if no scan has ever needed one. */

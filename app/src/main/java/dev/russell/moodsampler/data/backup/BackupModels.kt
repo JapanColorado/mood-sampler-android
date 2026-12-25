@@ -14,6 +14,7 @@ import dev.russell.moodsampler.data.db.SamplePainCrossRef
 import dev.russell.moodsampler.data.db.SampleTagEntity
 import dev.russell.moodsampler.data.db.ScheduledPromptEntity
 import dev.russell.moodsampler.data.settings.AppSettings
+import dev.russell.moodsampler.data.settings.InsightsReveal
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -66,6 +67,8 @@ data class SettingsDto(
      * current choice). The API key is never backed up.
      */
     val claudeModel: String? = null,
+    /** Set once Insights has been opened; absent in older backups, which leaves it locked. */
+    val insightsReveal: InsightsReveal? = null,
 )
 
 @Serializable
@@ -166,7 +169,7 @@ object BackupCodec {
 // ---- Entity <-> DTO mapping ----
 
 fun AppSettings.toDto(deviceSalt: String? = null) =
-    SettingsDto(windowsPerDay, dayStartMinutes, dayEndMinutes, expiryMinutes, autoLocation, autoCompany, deviceSalt, claudeModel)
+    SettingsDto(windowsPerDay, dayStartMinutes, dayEndMinutes, expiryMinutes, autoLocation, autoCompany, deviceSalt, claudeModel, insightsReveal)
 
 fun CategoryEntity.toDto() = CategoryDto(id, type.name, label, sortOrder, isArchived, group)
 /** [schemaVersion] is the backup's: pre-v7 files still carry an active "Other" activity. */

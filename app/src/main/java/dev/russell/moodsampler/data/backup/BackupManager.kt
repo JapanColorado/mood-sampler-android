@@ -63,8 +63,8 @@ class BackupManager(
 
     /**
      * "Delete all data": every answer and every prompt, in one transaction, plus
-     * every photo. Categories and sampling settings are kept. The schedule is redrawn so
-     * sampling continues from a clean slate.
+     * every photo. Categories and sampling settings are kept, and Insights
+     * locks again. The schedule is redrawn so sampling continues from a clean slate.
      */
     suspend fun deleteSamplesAndPrompts() {
         db.withTransaction {
@@ -77,6 +77,7 @@ class BackupManager(
             db.scheduledPromptDao().deleteAll()
         }
         photos.deleteAll()
+        settings.setInsightsReveal(null)
         scheduler.onDataReplaced()
     }
 

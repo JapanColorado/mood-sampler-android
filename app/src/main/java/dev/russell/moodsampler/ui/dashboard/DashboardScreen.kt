@@ -33,9 +33,7 @@ import dev.russell.moodsampler.ui.dashboard.charts.PainTimeSeriesChart
 
 @Composable
 fun DashboardScreen(viewModel: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory)) {
-    val data by viewModel.data.collectAsStateWithLifecycle()
-    val range by viewModel.range.collectAsState()
-    val measure by viewModel.measure.collectAsState()
+    val gate by viewModel.gate.collectAsStateWithLifecycle()
 
     Column(
         Modifier
@@ -47,6 +45,25 @@ fun DashboardScreen(viewModel: DashboardViewModel = viewModel(factory = Dashboar
     ) {
         ScreenTitle("Insights")
 
+        when (val state = gate) {
+            GateState.Loading -> Unit
+            is GateState.Locked -> LockedInsights(state)
+            is GateState.Guessing -> GuessForm(state, onReveal = viewModel::reveal)
+            is GateState.Open -> {
+                if (state.reveal.guesses.isNotEmpty()) GuessResults(state.reveal)
+                OpenInsights(viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenInsights(viewModel: DashboardViewModel) {
+    val data by viewModel.data.collectAsStateWithLifecycle()
+    val range by viewModel.range.collectAsState()
+    val measure by viewModel.measure.collectAsState()
+
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         PillToggle(
             options = DashboardRange.entries,
             selected = range,

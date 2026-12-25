@@ -18,6 +18,8 @@ import dev.russell.moodsampler.data.backup.toEntity
 import dev.russell.moodsampler.data.db.AppDatabase
 import dev.russell.moodsampler.data.db.CategoryType
 import dev.russell.moodsampler.data.db.DefaultCategories
+import dev.russell.moodsampler.data.settings.GuessResult
+import dev.russell.moodsampler.data.settings.InsightsReveal
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -27,7 +29,10 @@ class BackupCodecTest {
         schemaVersion = AppDatabase.VERSION,
         appVersionName = "1.1",
         exportedAtEpochMs = 1_700_000_000_000,
-        settings = SettingsDto(6, 540, 1320, 20, autoCompany = false, deviceSalt = "salt", claudeModel = "claude-haiku-5-5"),
+        settings = SettingsDto(
+            6, 540, 1320, 20, autoCompany = false, deviceSalt = "salt", claudeModel = "claude-haiku-5-5",
+            insightsReveal = InsightsReveal(1_700_000_000_000, 120, listOf(GuessResult("Average mood", "7", "6.2"))),
+        ),
         categories = listOf(
             CategoryDto(1, "ACTIVITY", "Work", 1, false, "WORK"),
             CategoryDto(2, "LOCATION", "Home", 1, true),

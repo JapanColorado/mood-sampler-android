@@ -459,7 +459,7 @@ private val LongListSaver = listSaver<SnapshotStateList<Long>, Long>(
  * solid and lifts slightly. The pick also appears large beside the title.
  */
 @Composable
-private fun TapScale(
+internal fun TapScale(
     title: String,
     range: IntRange,
     value: Int?,
