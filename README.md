@@ -63,6 +63,11 @@ mood and time use — unlike diaries, which oversample memorable moments.
 - Insights dashboard: mood and pain over time, valence by pain level, how
   often each emotion is named, and a valence / energy / pain toggle for the
   time-of-day and activity/place/company/emotion breakdowns
+- Insights stays locked until there are 100 answers over at least 14 sampling days, showing
+  only the progress: early patterns are mostly noise, and seeing them could color later
+  answers. Then you can guess first (average mood, energy and pain, best time of day, best
+  activity, most common feeling) or skip; the guesses stay at the top of the page next to
+  what your answers said. "Delete all data" locks it again
 - History tab: every prompt by day (Claude's summary in place of the narration
   when there is one), search over notes, summaries, options, emotions and tags, edit or delete an answer
   (deleting marks the prompt CANCELLED — excluded from response rate, not missed)
@@ -147,7 +152,10 @@ On a connected device or emulator with the debug build.
    re-armed (BootReceiver).
 6. `adb shell dumpsys deviceidle force-idle` then fire a test prompt →
    still arrives (exact-and-allow-while-idle); `adb shell dumpsys deviceidle unforce`.
-7. Home → **Debug: seed 30 days of fake data** → Insights shows all charts,
+7. Insights shows only the locked progress card. Home → **Debug: seed 30 days
+   of fake data** → Insights asks for guesses; tapping a pick again clears it, and
+   **Skip guessing…** asks first. Guess a few → **Lock in guesses and reveal** →
+   your guesses sit next to the actual answers, above all charts,
    including "Pain over time", "Valence by pain level", "Feelings" and
    "By emotion"; toggle the breakdown between Valence / Energy / Pain.
    History rows list the emotions under the readings.
@@ -238,7 +246,7 @@ activities, pain types, tags or emotions are joined with `; `.
 JSON backup (`Settings → Back up to file…`) contains every table plus the
 sampling settings (including the auto-location and company-scan switches and
 the device-hash salt, so suggestions keep working after a restore, and the
-Claude model, never the API key) with ids preserved;
+Claude model, never the API key, and your Insights guesses) with ids preserved;
 restore replaces all local data and redraws the schedule. Restored prompts that
 were still PENDING but are already due, or were showing and not yet expired, are
 recorded as not delivered, not missed. Pre-v3 backups

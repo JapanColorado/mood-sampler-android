@@ -5,10 +5,14 @@ import androidx.lifecycle.viewModelScope
 import dev.russell.moodsampler.data.MoodScale
 import dev.russell.moodsampler.data.PainScale
 import dev.russell.moodsampler.data.db.AppDatabase
+import dev.russell.moodsampler.data.db.CategoryEntity
+import dev.russell.moodsampler.data.db.CategoryType
 import dev.russell.moodsampler.data.db.PromptStatus
 import dev.russell.moodsampler.data.db.PromptWithSample
 import dev.russell.moodsampler.data.db.SampleEntity
 import dev.russell.moodsampler.data.db.ScheduledPromptEntity
+import dev.russell.moodsampler.data.settings.InsightsReveal
+import dev.russell.moodsampler.data.settings.SettingsRepository
 import dev.russell.moodsampler.scheduling.DeviceClock
 import dev.russell.moodsampler.ui.graphViewModelFactory
 import java.time.Clock
@@ -22,9 +26,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 enum class DashboardRange(val label: String, val days: Long?) {
     TWO_WEEKS("2w", 14),
@@ -80,14 +88,92 @@ data class DashboardData(
     val isEmpty: Boolean get() = answered == 0 && missed == 0
 }
 
+/** Whether Insights may show its charts yet; see [InsightsGate]. */
+sealed interface GateState {
+    /** Settings not read yet: show neither the lock nor the charts, so nothing flashes past. */
+    data object Loading : GateState
+
+    data class Locked(val answers: Int, val days: Int) : GateState
+
+    /** Enough data: guess first, then open. Options are in settings order, so their order gives nothing away. */
+    data class Guessing(
+        val samples: List<GuessSample>,
+        val labels: Map<Long, String>,
+        val dayParts: List<DayPart>,
+        val activities: List<CategoryEntity>,
+        val emotions: List<CategoryEntity>,
+        val hasPain: Boolean,
+    ) : GateState
+
+    data class Open(val reveal: InsightsReveal) : GateState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class DashboardViewModel(
     db: AppDatabase,
+    private val settings: SettingsRepository,
     private val clock: Clock = DeviceClock,
 ) : ViewModel() {
 
     val range = MutableStateFlow(DashboardRange.TWO_WEEKS)
     val measure = MutableStateFlow(Measure.VALENCE)
+
+    val gate: StateFlow<GateState> = settings.settings
+        .map { it.insightsReveal }
+        .distinctUntilChanged()
+        .flatMapLatest { reveal ->
+            if (reveal != null) {
+                flowOf(GateState.Open(reveal))
+            } else {
+                combine(
+                    db.scheduledPromptDao().concludedPromptsSinceFlow(0L),
+                    db.categoryDao().allFlow(),
+                    ::closedGate,
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GateState.Loading)
+
+    /** Records [guesses] against the answers so far and opens Insights for good. */
+    fun reveal(guesses: Guesses) {
+        val state = gate.value as? GateState.Guessing ?: return
+        viewModelScope.launch {
+            settings.setInsightsReveal(
+                InsightsReveal(clock.millis(), state.samples.size, scoreGuesses(guesses, state.samples, state.labels)),
+            )
+        }
+    }
+
+    private fun closedGate(prompts: List<PromptWithSample>, categories: List<CategoryEntity>): GateState {
+        val zone = clock.zone
+        val answered = prompts.filter { it.prompt.status == PromptStatus.ANSWERED && it.sample != null }
+        val days = answered.map { samplingDate(it.prompt, zone) }.distinct().size
+        if (!InsightsGate.isReady(answered.size, days)) return GateState.Locked(answered.size, days)
+
+        val samples = answered.map { row ->
+            val sample = row.sample!!
+            GuessSample(
+                valence = sample.sample.valence,
+                energy = sample.sample.arousal,
+                pain = sample.sample.pain,
+                hour = Instant.ofEpochMilli(row.prompt.scheduledAtEpochMs).atZone(zone).hour,
+                activityIds = sample.activityIds,
+                emotionIds = sample.emotionIds,
+            )
+        }
+        val activityIds = activityValence(samples).keys
+        val emotionIds = emotionCounts(samples).keys
+        val ordered = categories.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+        return GateState.Guessing(
+            samples = samples,
+            labels = categories.associate { it.id to it.label },
+            dayParts = dayPartValence(samples).keys.sorted(),
+            activities = ordered.filter { it.type == CategoryType.ACTIVITY && it.id in activityIds },
+            emotions = ordered.filter { it.type == CategoryType.EMOTION && it.id in emotionIds },
+            hasPain = samples.any { it.pain != null },
+        )
+    }
 
     val data: StateFlow<DashboardData> = combine(range, measure) { r, m -> r to m }
         .flatMapLatest { (r, m) ->
@@ -193,6 +279,6 @@ class DashboardViewModel(
         }
 
     companion object {
-        val Factory = graphViewModelFactory { graph -> DashboardViewModel(graph.database) }
+        val Factory = graphViewModelFactory { graph -> DashboardViewModel(graph.database, graph.settingsRepository) }
     }
 }

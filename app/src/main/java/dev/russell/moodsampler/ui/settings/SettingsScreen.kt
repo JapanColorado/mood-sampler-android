@@ -222,7 +222,8 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel(factory = SettingsVi
             text = {
                 Text(
                     "This permanently deletes ${summary.samples} samples and ${summary.prompts} prompts " +
-                        "from this phone. Categories and settings are kept, and a fresh schedule is drawn. " +
+                        "from this phone. Categories and settings are kept, Insights locks again, and a fresh " +
+                        "schedule is drawn. " +
                         "This can't be undone — export a backup first if in doubt.",
                 )
             },
