@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,11 +53,12 @@ internal fun GuessForm(state: GateState.Guessing, onReveal: (Guesses) -> Unit) {
     var dayPart by rememberSaveable { mutableStateOf<DayPart?>(null) }
     var activityId by rememberSaveable { mutableStateOf<Long?>(null) }
     var emotionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var confirmSkip by rememberSaveable { mutableStateOf(false) }
     val guesses = Guesses(valence, energy, pain, dayPart, activityId, emotionId)
 
     Aside(
         "Your ${state.samples.size} answers are ready. Before you look: what do you think they say? " +
-            "Leave blank anything you'd rather not guess.",
+            "Leave blank anything you'd rather not guess; tap a pick again to clear it.",
     )
     JournalCard(spacing = 20.dp) {
         TapScale(
@@ -66,7 +68,7 @@ internal fun GuessForm(state: GateState.Guessing, onReveal: (Guesses) -> Unit) {
             colors = (MoodScale.MIN..MoodScale.MAX).map { MoodChartColors.valenceAt(it.toDouble()) },
             lowAnchor = "Awful",
             highAnchor = "Great",
-            onPick = { valence = it },
+            onPick = { valence = it.takeIf { pick -> pick != valence } },
         )
         TapScale(
             title = "Average energy",
@@ -75,7 +77,7 @@ internal fun GuessForm(state: GateState.Guessing, onReveal: (Guesses) -> Unit) {
             colors = (MoodScale.MIN..MoodScale.MAX).map { MoodChartColors.arousalAt(it.toDouble()) },
             lowAnchor = "Drained",
             highAnchor = "Wired",
-            onPick = { energy = it },
+            onPick = { energy = it.takeIf { pick -> pick != energy } },
         )
         if (state.hasPain) {
             TapScale(
@@ -85,7 +87,7 @@ internal fun GuessForm(state: GateState.Guessing, onReveal: (Guesses) -> Unit) {
                 colors = (PainScale.MIN..PainScale.MAX).map { MoodChartColors.painAt(it.toDouble()) },
                 lowAnchor = "None",
                 highAnchor = "Worst imaginable",
-                onPick = { pain = it },
+                onPick = { pain = it.takeIf { pick -> pick != pain } },
             )
         }
     }
@@ -106,8 +108,24 @@ internal fun GuessForm(state: GateState.Guessing, onReveal: (Guesses) -> Unit) {
     Button(onClick = { onReveal(guesses) }, enabled = guesses.any, modifier = Modifier.fillMaxWidth()) {
         Text("Lock in guesses and reveal")
     }
-    TextButton(onClick = { onReveal(Guesses()) }, modifier = Modifier.fillMaxWidth()) {
+    TextButton(onClick = { confirmSkip = true }, modifier = Modifier.fillMaxWidth()) {
         Text("Skip guessing and show Insights")
+    }
+
+    // Guessing only works before the charts have been seen, so a stray tap must not use it up.
+    if (confirmSkip) {
+        AlertDialog(
+            onDismissRequest = { confirmSkip = false },
+            title = { Text("Skip guessing?") },
+            text = { Text("Once Insights is open, you can't come back and guess.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSkip = false
+                    onReveal(Guesses())
+                }) { Text("Show Insights") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSkip = false }) { Text("Keep guessing") } },
+        )
     }
 }
 

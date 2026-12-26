@@ -152,7 +152,10 @@ On a connected device or emulator with the debug build.
    re-armed (BootReceiver).
 6. `adb shell dumpsys deviceidle force-idle` then fire a test prompt →
    still arrives (exact-and-allow-while-idle); `adb shell dumpsys deviceidle unforce`.
-7. Home → **Debug: seed 30 days of fake data** → Insights shows all charts,
+7. Insights shows only the locked progress card. Home → **Debug: seed 30 days
+   of fake data** → Insights asks for guesses; tapping a pick again clears it, and
+   **Skip guessing…** asks first. Guess a few → **Lock in guesses and reveal** →
+   your guesses sit next to the actual answers, above all charts,
    including "Pain over time", "Valence by pain level", "Feelings" and
    "By emotion"; toggle the breakdown between Valence / Energy / Pain.
    History rows list the emotions under the readings.
