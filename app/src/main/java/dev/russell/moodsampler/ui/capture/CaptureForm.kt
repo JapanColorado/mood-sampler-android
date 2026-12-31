@@ -1,7 +1,9 @@
 package dev.russell.moodsampler.ui.capture
 
 import android.net.Uri
+import android.text.format.DateFormat
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -109,6 +111,7 @@ import dev.russell.moodsampler.ui.components.Rule
 import dev.russell.moodsampler.ui.components.moodWash
 import dev.russell.moodsampler.ui.dashboard.charts.MoodChartColors
 import dev.russell.moodsampler.ui.theme.AsideStyle
+import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -177,7 +180,15 @@ internal fun CaptureForm(
     /** Adds (or matches) an option typed into an "Other…" chip; its id, or null if nothing was added. */
     onAddOption: suspend (CategoryType, String) -> Long?,
     onSkip: ((reason: String) -> Unit)?,
+    /** Leaves the form unsaved; called once the user has agreed to lose what they entered. */
+    onDiscard: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The user has begun answering: something is entered, being dictated or being photographed. */
+    onStarted: () -> Unit = {},
+    /** The answer is being stored: Save has been tapped and must not fire again. */
+    saving: Boolean = false,
+    /** The prompt has expired, but this answer may still be saved until then. */
+    saveByMs: Long? = null,
     /** Tint the page with the picked valence; off for History edits, which sit under a top bar. */
     moodTint: Boolean = true,
     header: @Composable () -> Unit = { Text("Right now…", style = MaterialTheme.typography.displaySmall) },
@@ -208,10 +219,29 @@ internal fun CaptureForm(
     var assisting by remember { mutableStateOf(false) }
     var assistError by rememberSaveable { mutableStateOf<String?>(null) }
     var addingType by rememberSaveable { mutableStateOf<CategoryType?>(null) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ready = valence != UNPICKED && arousal != UNPICKED
     // Kept out of socialId so the scan and Claude still replace it, and aren't told it as a guess.
     val pickedSocialId = socialId ?: defaultSocialId.takeIf { !companyTouched }
+    // What the user would lose by leaving. A place or company the phone pre-selected doesn't count.
+    val dirty = valence != (initial.valence ?: UNPICKED) ||
+        arousal != (initial.arousal ?: UNPICKED) ||
+        pain != initial.pain ||
+        note.trim() != initial.note.trim() ||
+        summary != initial.summary ||
+        tags.toList() != initial.tags ||
+        newPhotoUri != null ||
+        photoPath != initial.photoPath ||
+        (placeTouched && locationId != initial.locationId) ||
+        (companyTouched && pickedSocialId != initial.socialId) ||
+        activityIds.toSet() != initial.activityIds.toSet() ||
+        painTypeIds.toSet() != initial.painTypeIds.toSet() ||
+        emotionIds.toSet() != initial.emotionIds.toSet()
+
+    // Back (the gesture is easy to trigger by accident beside the scales) asks before dropping
+    // input, and waits out a save in flight: leaving then would cancel it halfway.
+    BackHandler(enabled = dirty || saving) { if (!saving) confirmDiscard = true }
 
     // The fix may land after the form is on screen; only fill an untouched, empty place.
     LaunchedEffect(suggestedLocationId) {
@@ -225,11 +255,13 @@ internal fun CaptureForm(
     val takePhoto = rememberPhotoCapture { uri ->
         newPhotoUri?.let { photoStore.discardCapture(Uri.parse(it)) }
         newPhotoUri = uri.toString()
-    }
+    }?.let { launch -> { onStarted(); launch() } }
     val photo = newPhotoUri?.let(Uri::parse) ?: photoPath?.let(photoStore::uri)
     val dictation = rememberDictation { heard ->
         note = listOf(note.trimEnd(), heard).filter { it.isNotEmpty() }.joinToString(" ")
     }
+    val started = dirty || dictation?.listening == true
+    LaunchedEffect(started) { if (started) onStarted() }
 
     /** Claude's picks fill whatever the user hasn't set by hand; an empty answer keeps what's there. */
     fun applyFill(fill: AssistFill) {
@@ -382,6 +414,8 @@ internal fun CaptureForm(
         BottomBar(
             saveLabel = saveLabel,
             ready = ready && !assisting,
+            saving = saving,
+            saveByMs = saveByMs,
             onSkip = onSkip?.let { { showSkip = true } },
             onSave = {
                 onSave(
@@ -423,6 +457,31 @@ internal fun CaptureForm(
 
     if (showSkip && onSkip != null) {
         SkipDialog(onDismiss = { showSkip = false }, onConfirm = { showSkip = false; onSkip(it) })
+    }
+
+    if (confirmDiscard) {
+        val livePrompt = onSkip != null
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(if (livePrompt) "Leave without saving?" else "Discard your changes?") },
+            text = {
+                Text(
+                    when {
+                        !livePrompt -> "Your edits to this entry won't be saved."
+                        saveByMs != null -> "This prompt has expired, so you can't come back to it."
+                        else -> "What you've entered will be lost. You can come back to this prompt until it expires."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    newPhotoUri?.let { photoStore.discardCapture(Uri.parse(it)) }
+                    onDiscard()
+                }) { Text(if (livePrompt) "Leave" else "Discard") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
+        )
     }
 }
 
@@ -923,16 +982,32 @@ private fun ManualSection(open: Boolean, onToggle: () -> Unit, picked: String, c
 
 /** Save pinned under the scrolling content, with the skip path beside it on live prompts. */
 @Composable
-private fun BottomBar(saveLabel: String, ready: Boolean, onSkip: (() -> Unit)?, onSave: () -> Unit) {
+private fun BottomBar(
+    saveLabel: String,
+    ready: Boolean,
+    saving: Boolean,
+    saveByMs: Long?,
+    onSkip: (() -> Unit)?,
+    onSave: () -> Unit,
+) {
     Column {
         Rule()
+        if (saveByMs != null) {
+            val time = DateFormat.getTimeFormat(LocalContext.current).format(Date(saveByMs))
+            Text(
+                "Time's up for this prompt. Save by $time to keep your answer.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+            )
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (onSkip != null) TextButton(onClick = onSkip) { Text("Can't now") }
-            Button(onClick = onSave, enabled = ready, modifier = Modifier.weight(1f).height(52.dp)) {
+            if (onSkip != null) TextButton(onClick = onSkip, enabled = !saving) { Text("Can't now") }
+            Button(onClick = onSave, enabled = ready && !saving, modifier = Modifier.weight(1f).height(52.dp)) {
                 Text(
                     if (ready) saveLabel else "Pick valence & energy",
                     style = MaterialTheme.typography.titleMedium,

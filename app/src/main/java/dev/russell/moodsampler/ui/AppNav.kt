@@ -117,7 +117,8 @@ fun AppNav(navController: NavHostController, startDestination: String = Routes.H
                 })
             }
             composable(Routes.HOME) {
-                HomeScreen(onAnswerPrompt = { navController.navigate(Routes.capture(it)) })
+                // launchSingleTop: a double tap opens one form, not two.
+                HomeScreen(onAnswerPrompt = { navController.navigate(Routes.capture(it)) { launchSingleTop = true } })
             }
             composable(Routes.DASHBOARD) { DashboardScreen() }
             composable(Routes.HISTORY) {

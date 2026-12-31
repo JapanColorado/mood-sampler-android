@@ -1,6 +1,7 @@
 package dev.russell.moodsampler.ui.capture
 
 import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.russell.moodsampler.AppGraph
@@ -17,14 +18,17 @@ import dev.russell.moodsampler.data.db.CategoryEntity
 import dev.russell.moodsampler.data.db.CategoryType
 import dev.russell.moodsampler.data.db.PromptStatus
 import dev.russell.moodsampler.data.db.SampleEntity
+import dev.russell.moodsampler.data.db.ScheduledPromptEntity
 import dev.russell.moodsampler.data.location.LocationFix
 import dev.russell.moodsampler.data.location.LocationProvider
 import dev.russell.moodsampler.data.CategoryRepository
 import dev.russell.moodsampler.data.settings.SettingsRepository
+import dev.russell.moodsampler.scheduling.AnswerWindow
 import dev.russell.moodsampler.scheduling.DeviceClock
 import dev.russell.moodsampler.scheduling.PromptScheduler
-import dev.russell.moodsampler.ui.graphViewModelFactory
+import dev.russell.moodsampler.ui.savedStateGraphViewModelFactory
 import java.time.Clock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -68,6 +72,29 @@ sealed interface CompanyStatus {
     data object Unavailable : CompanyStatus
 }
 
+/**
+ * What opening the capture screen for [prompt] shows. A form the system killed in the
+ * background comes back with its input and [startedAtMs], so it opens on a prompt that
+ * expired meanwhile as long as [AnswerWindow] still takes the answer.
+ */
+internal fun openingState(
+    prompt: ScheduledPromptEntity?,
+    expiresAtMs: Long,
+    startedAtMs: Long?,
+    nowMs: Long,
+): CaptureUiState = when (prompt?.status) {
+    null, PromptStatus.CANCELLED -> CaptureUiState.Expired
+    PromptStatus.ANSWERED -> CaptureUiState.AlreadyAnswered
+    PromptStatus.MISSED ->
+        if (startedAtMs != null && prompt.skipReason == null && AnswerWindow.isOpen(nowMs, expiresAtMs, startedAtMs)) {
+            CaptureUiState.Answerable
+        } else {
+            CaptureUiState.Expired
+        }
+    PromptStatus.PENDING, PromptStatus.NOTIFIED ->
+        if (AnswerWindow.isOpen(nowMs, expiresAtMs, startedAtMs)) CaptureUiState.Answerable else CaptureUiState.Expired
+}
+
 class CaptureViewModel(
     private val promptId: Long,
     private val db: AppDatabase,
@@ -79,6 +106,7 @@ class CaptureViewModel(
     private val bluetoothScanner: BluetoothScanner,
     private val photoStore: PhotoStore,
     private val assistant: CaptureAssistant,
+    private val savedState: SavedStateHandle,
     private val clock: Clock = DeviceClock,
 ) : ViewModel() {
 
@@ -117,25 +145,30 @@ class CaptureViewModel(
     private val _suggestedSocialId = MutableStateFlow<Long?>(null)
     val suggestedSocialId: StateFlow<Long?> = _suggestedSocialId
 
-    private var expiryMinutes = 20
+    /** When the prompt turns MISSED; known once the prompt has loaded. */
+    private var expiresAtMs = Long.MAX_VALUE
+
+    /** When the user first entered something; kept across process death, like the form's input. */
+    private var startedAtMs: Long?
+        get() = savedState[STARTED_AT]
+        set(value) { savedState[STARTED_AT] = value }
+
+    private val _saveByMs = MutableStateFlow<Long?>(null)
+    /** Set once the prompt has expired under an answer in progress: the last moment to save it. */
+    val saveByMs: StateFlow<Long?> = _saveByMs
 
     init {
         viewModelScope.launch {
             val current = settings.current()
-            expiryMinutes = current.expiryMinutes
             val prompt = db.scheduledPromptDao().getById(promptId)
-            _state.value = when {
-                prompt == null -> CaptureUiState.Expired
-                prompt.status == PromptStatus.ANSWERED -> CaptureUiState.AlreadyAnswered
-                prompt.status == PromptStatus.MISSED ||
-                    prompt.status == PromptStatus.CANCELLED -> CaptureUiState.Expired
-                pastExpiry(prompt.notifiedAtEpochMs ?: prompt.scheduledAtEpochMs) -> {
-                    // Belt-and-braces: the expiry alarm may not have run yet.
-                    db.scheduledPromptDao().markMissedIfNotified(promptId)
-                    CaptureUiState.Expired
-                }
-                else -> CaptureUiState.Answerable
+            if (prompt != null) {
+                expiresAtMs = (prompt.notifiedAtEpochMs ?: prompt.scheduledAtEpochMs) + current.expiryMinutes * 60_000L
             }
+            val opening = openingState(prompt, expiresAtMs, startedAtMs, clock.millis())
+            // Belt-and-braces: the expiry alarm may not have run yet.
+            if (opening == CaptureUiState.Expired) db.scheduledPromptDao().markMissedIfNotified(promptId)
+            _state.value = opening
+            if (opening == CaptureUiState.Answerable) watchExpiry()
             if (_state.value == CaptureUiState.Answerable && current.autoLocation && locationProvider.hasPermission()) {
                 acquireLocation()
             }
@@ -173,18 +206,43 @@ class CaptureViewModel(
         }
     }
 
-    private fun pastExpiry(sinceMs: Long): Boolean =
-        clock.millis() - sinceMs > expiryMinutes * 60_000L
+    /** Closes the form when its time is up, so nobody fills in an answer that can't be saved. */
+    private fun watchExpiry() {
+        viewModelScope.launch {
+            while (_state.value == CaptureUiState.Answerable) {
+                val now = clock.millis()
+                if (!AnswerWindow.isOpen(now, expiresAtMs, startedAtMs)) {
+                    if (!_saving.value) expire()
+                } else if (now > expiresAtMs) {
+                    _saveByMs.value = AnswerWindow.closesAt(expiresAtMs, startedAtMs)
+                }
+                delay(EXPIRY_CHECK_MS)  // short steps: delay doesn't advance while the phone sleeps
+            }
+        }
+    }
+
+    private suspend fun expire() {
+        db.scheduledPromptDao().markMissedIfNotified(promptId)
+        _state.value = CaptureUiState.Expired
+    }
+
+    /** The user entered something (or began dictating or taking a photo): the answer is under way. */
+    fun onStarted() {
+        if (startedAtMs == null) startedAtMs = clock.millis()
+    }
 
     /** Set once Save is tapped: a second tap would save again and re-commit an already-moved photo. */
-    private var saving = false
+    private val _saving = MutableStateFlow(false)
+    val saving: StateFlow<Boolean> = _saving
 
     fun save(values: CaptureFormValues) {
-        if (_state.value != CaptureUiState.Answerable || saving) return
+        if (_state.value != CaptureUiState.Answerable || _saving.value) return
         val valence = values.valence ?: return
         val arousal = values.arousal ?: return
-        saving = true
+        val now = clock.millis()
+        _saving.value = true
         viewModelScope.launch {
+            if (!AnswerWindow.isOpen(now, expiresAtMs, startedAtMs)) return@launch expire()
             val photo = values.newPhotoUri?.let { commitPhotoOrNull(photoStore, it) }
             val ok = sampleRepository.saveAnswer(
                 SampleEntity(
@@ -208,7 +266,8 @@ class CaptureViewModel(
                 emotionIds = values.emotionIds,
                 tags = values.tags,
                 deviceHashes = deviceHashes,
-                answeredAtMs = clock.millis(),
+                answeredAtMs = now,
+                acceptExpired = startedAtMs != null,
             )
             if (ok) {
                 scheduler.onPromptAnswered(promptId)
@@ -228,7 +287,7 @@ class CaptureViewModel(
     suspend fun addOption(type: CategoryType, label: String): Long? = categoryRepository.findOrAdd(type, label)
 
     fun skip(reason: String) {
-        if (_state.value != CaptureUiState.Answerable || saving) return
+        if (_state.value != CaptureUiState.Answerable || _saving.value) return
         viewModelScope.launch {
             scheduler.onPromptSkipped(promptId, reason)
             _state.value = CaptureUiState.Skipped
@@ -240,7 +299,10 @@ class CaptureViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     companion object {
-        fun factory(promptId: Long) = graphViewModelFactory { graph: AppGraph ->
+        private const val STARTED_AT = "startedAt"
+        private const val EXPIRY_CHECK_MS = 1_000L
+
+        fun factory(promptId: Long) = savedStateGraphViewModelFactory { graph: AppGraph, savedState ->
             CaptureViewModel(
                 promptId = promptId,
                 db = graph.database,
@@ -252,6 +314,7 @@ class CaptureViewModel(
                 bluetoothScanner = graph.bluetoothScanner,
                 photoStore = graph.photoStore,
                 assistant = graph.captureAssistant,
+                savedState = savedState,
             )
         }
     }

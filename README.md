@@ -28,7 +28,9 @@ mood and time use — unlike diaries, which oversample memorable moments.
   (09:00–01:00 is a 16-hour day), and those small-hours prompts stay grouped with
   the day that started them everywhere — stats, charts, and export
 - Prompts expire (default 20 min) and are recorded as **missed** so response
-  rates stay honest; expired prompts can't be answered late. A prompt that comes
+  rates stay honest; expired prompts can't be answered late. The one exception is an
+  answer already started when its prompt expires (something entered, dictated or
+  photographed): the form says so and it can still be saved for 5 more minutes. A prompt that comes
   due while notifications are off is recorded as not delivered (excluded from the
   response rate, like a cancelled one), and Home warns that notifications are off
 - Notification actions: **Remind me in 5 min** (only while enough time is left;
@@ -147,6 +149,9 @@ On a connected device or emulator with the debug build.
 3. Fire another test prompt and ignore it for the expiry duration → Home shows
    it as missed, and opening it from a stale notification shows the
    "expired" screen.
+   Fire another, enter something, and leave the form open past the expiry → the
+   form shows a "Save by" time and Save works until then; left untouched, the form
+   switches to the "expired" screen at the expiry. Back with something entered asks first.
 4. `pixi run alarms` — one `RTC_WAKEUP` alarm armed for the next prompt.
 5. `adb reboot`, unlock, wait ~1 min → `pixi run alarms` shows the alarm
    re-armed (BootReceiver).

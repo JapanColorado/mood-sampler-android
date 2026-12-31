@@ -49,7 +49,12 @@ class MainActivity : ComponentActivity() {
                     val promptId = pendingPromptId.value
                     LaunchedEffect(promptId) {
                         if (promptId != null) {
-                            navController.navigate(Routes.capture(promptId))
+                            // A re-shown notification for the prompt already open must not
+                            // stack a second, empty form over the one being filled in.
+                            val open = navController.currentBackStackEntry
+                                ?.takeIf { it.destination.route == Routes.CAPTURE }
+                                ?.arguments?.getLong("promptId")
+                            if (open != promptId) navController.navigate(Routes.capture(promptId))
                             pendingPromptId.value = null
                         }
                     }

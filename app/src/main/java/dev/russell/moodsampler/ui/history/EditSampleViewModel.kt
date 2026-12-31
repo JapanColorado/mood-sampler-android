@@ -83,14 +83,15 @@ class EditSampleViewModel(
     }
 
     /** Set once Update or Delete is tapped, so a double tap can't run it twice. */
-    private var busy = false
+    private val _saving = MutableStateFlow(false)
+    val saving: StateFlow<Boolean> = _saving
 
     fun save(values: CaptureFormValues) {
         val current = loaded ?: return
         val valence = values.valence ?: return
         val arousal = values.arousal ?: return
-        if (busy) return
-        busy = true
+        if (_saving.value) return
+        _saving.value = true
         viewModelScope.launch {
             val photo = values.newPhotoUri?.let { commitPhotoOrNull(photoStore, it) } ?: values.photoPath
             repository.updateAnswer(
@@ -121,8 +122,8 @@ class EditSampleViewModel(
     suspend fun addOption(type: CategoryType, label: String): Long? = categoryRepository.findOrAdd(type, label)
 
     fun delete() {
-        if (busy) return
-        busy = true
+        if (_saving.value) return
+        _saving.value = true
         viewModelScope.launch {
             repository.deleteAnswer(promptId)
             _state.value = EditUiState.Done
